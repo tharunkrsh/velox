@@ -64,8 +64,11 @@ class Account:
     @classmethod
     def lanes(cls, n: int, initial: float, basis: float) -> Account:
         """``n`` fresh accounts as one array-valued Account."""
-        one = cls.fresh(initial, basis)
-        return cls(**{f: np.full(n, getattr(one, f)) for f in _ACCOUNT_FIELDS})
+        return cls.fresh(initial, basis).repeat(n)
+
+    def repeat(self, n: int) -> Account:
+        """``n`` copies of this scalar account as one array-valued Account."""
+        return Account(**{f: np.full(n, getattr(self, f)) for f in _ACCOUNT_FIELDS})
 
     def take(self, idx: np.ndarray, **override) -> Account:
         """Copy of the lanes at ``idx``; ``override`` supplies already-sliced fields."""
@@ -370,6 +373,49 @@ class FundedSpec(_Base):
     activation_fee: float = Field(default=0.0, ge=0)
 
 
+class FundedStartState(_Base):
+    """Where an existing funded account stands today, so a run can start from it
+    instead of from a fresh evaluation.
+
+    Amounts are in the funded stage's own units: Topstep's XFA starts at a $0
+    balance, so +$1,200 of profit there is ``balance: 1200``.
+
+    ``eod_peak`` is the highest end-of-day balance the trailing drawdown has seen
+    (since the last payout, when the firm resets peaks on payout) and
+    ``equity_peak`` the highest balance after any closed trade. Left out, each
+    defaults to ``max(stage start, balance)``, the peak of an account that has not
+    yet been above its current balance.
+    """
+
+    balance: float
+    eod_peak: float | None = None
+    equity_peak: float | None = None
+    payouts_taken: int = Field(default=0, ge=0)
+    days_since_payout: int = Field(default=0, ge=0)   # trading days since start / last payout
+    wins_since_payout: int = Field(default=0, ge=0)   # qualifying winning days since then
+
+    @model_validator(mode="after")
+    def _consistent(self) -> FundedStartState:
+        if self.eod_peak is not None and self.eod_peak < self.balance:
+            raise ValueError("eod_peak is below the current balance; the current balance "
+                             "is itself an end-of-day balance, so the peak is at least that")
+        if self.equity_peak is not None and self.equity_peak < max(self.balance,
+                                                                   self.eod_peak or -np.inf):
+            raise ValueError("equity_peak must be at least the balance and the eod_peak")
+        if self.wins_since_payout > self.days_since_payout:
+            raise ValueError("wins_since_payout cannot exceed days_since_payout")
+        return self
+
+    def account(self, initial: float, basis: float) -> Account:
+        """The funded-stage :class:`Account` this state describes."""
+        eod = self.eod_peak if self.eod_peak is not None else max(initial, self.balance)
+        eq = self.equity_peak if self.equity_peak is not None else max(eod, self.balance)
+        return Account(initial=initial, basis=basis, balance=self.balance,
+                       day_start_balance=self.balance, eod_peak=eod, equity_peak=eq,
+                       payouts=self.payouts_taken, days_since_payout=self.days_since_payout,
+                       wins_since_payout=self.wins_since_payout)
+
+
 class RulesetSpec(_Base):
     id: str
     name: str
@@ -393,3 +439,20 @@ class RulesetSpec(_Base):
         if self.funded is None or self.funded.initial_balance is None:
             return self.initial_balance
         return self.funded.initial_balance
+
+    def funded_account(self, state: FundedStartState | None = None) -> Account:
+        """The account a funded stage starts on: fresh, or resumed from ``state``.
+
+        Raises ``ValueError`` when the rule set has no funded stage, or when ``state``
+        is already at or beyond one of the stage's fail floors."""
+        if self.funded is None:
+            raise ValueError(f"'{self.id}' has no funded stage to start from")
+        if state is None:
+            return Account.fresh(self.funded_start, self.initial_balance)
+        a = state.account(self.funded_start, self.initial_balance)
+        for r in self.funded.floors:
+            if r.effect == "fail" and r.breached(a.balance, a):
+                raise ValueError(
+                    f"balance {a.balance:,.2f} is already at or below the {r.type} floor "
+                    f"({float(r.floor(a)):,.2f}) for this state: the account has breached")
+        return a

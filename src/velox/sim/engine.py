@@ -32,7 +32,13 @@ from velox.domain.outcomes import (
     FundedOutcome,
     Outcome,
 )
-from velox.domain.rules.spec import FLOOR_CODE, FLOOR_TYPES, Account, RulesetSpec
+from velox.domain.rules.spec import (
+    FLOOR_CODE,
+    FLOOR_TYPES,
+    Account,
+    FundedStartState,
+    RulesetSpec,
+)
 from velox.domain.sizing import SizingModel
 
 _O, _FO, _R, _NONE = OUTCOME_CODE, FUNDED_CODE, FLOOR_CODE, NONE
@@ -252,9 +258,14 @@ def simulate(
     payout_cap: float | None = None,
     record_multipliers: list[int] | None = None,
     chunk_lanes: int = 24_000,
+    start: FundedStartState | None = None,
 ) -> LaneResults:
     """Simulate all lanes. ``day_idx[p, t]`` is the historical day replayed by path p
     on simulated day t; it needs at least ``max_eval_days + funded_days`` columns.
+
+    With ``start``, every lane resumes an existing funded account in that state and
+    only the funded stage runs (``max_eval_days`` must be 0); lanes report the
+    evaluation as passed, and ``n_payouts`` counts only payouts taken in the run.
 
     Lanes are independent, so paths are processed in blocks of about ``chunk_lanes``
     lanes to keep the working set cache-sized; results are identical for any block size.
@@ -264,7 +275,8 @@ def simulate(
     parts = [
         _simulate_block(ruleset, book, day_idx[i:i + per], multipliers, sizing=sizing,
                         max_eval_days=max_eval_days, funded_days=funded_days,
-                        payout_cap=payout_cap, record_multipliers=record_multipliers)
+                        payout_cap=payout_cap, record_multipliers=record_multipliers,
+                        start=start)
         for i in range(0, len(day_idx), per)
     ]
     if len(parts) == 1:
@@ -289,6 +301,7 @@ def _simulate_block(
     funded_days: int,
     payout_cap: float | None,
     record_multipliers: list[int] | None,
+    start: FundedStartState | None = None,
 ) -> LaneResults:
     sizing = sizing or SizingModel()
     multipliers = np.asarray(multipliers, dtype=float)
@@ -300,6 +313,12 @@ def _simulate_block(
     n_phases = len(ruleset.phases)
     funded = ruleset.funded if funded_days else None
     FUNDED, DONE = n_phases, n_phases + 1
+    if start is not None:
+        if funded is None:
+            raise ValueError("starting from a funded state needs a funded stage and "
+                             "funded_days >= 1")
+        if max_eval_days:
+            raise ValueError("max_eval_days must be 0 when starting from a funded state")
 
     # per-multiplier scaled trades, flattened [m * T + trade]
     scaled = [book.scaled(k, sizing) for k in multipliers]
@@ -322,6 +341,13 @@ def _simulate_block(
     delay = np.zeros(L, dtype=np.int64)
     halted_days = np.zeros(L, dtype=np.int64)
     f_outcome = np.full(L, _NONE)
+    if start is not None:  # resume an existing funded account: the evaluation is behind it
+        st = ruleset.funded_account(start).repeat(L)
+        stage[:] = FUNDED
+        out_outcome[:] = _O[Outcome.PASSED]
+        out_phase[:] = n_phases - 1
+        f_outcome[:] = _FO[FundedOutcome.INCOMPLETE]
+    payouts_before = st.payouts.copy()
     f_fail_rule = np.full(L, _NONE)
     f_days = np.zeros(L, dtype=np.int64)
     gross = np.zeros(L)
@@ -426,7 +452,8 @@ def _simulate_block(
         phase_reached=sh(out_phase), days_used=sh(days_used),
         consistency_delay_days=sh(delay), halted_days=sh(halted_days),
         funded_outcome=sh(f_outcome), funded_fail_rule=sh(f_fail_rule),
-        funded_days_used=sh(f_days), n_payouts=sh(st.payouts), gross_payouts=sh(gross),
+        funded_days_used=sh(f_days), n_payouts=sh(st.payouts - payouts_before),
+        gross_payouts=sh(gross),
         trader_payouts=sh(gross * split),
         eval_balances=None if rec is None else rec.reshape(-1, P, max_eval_days),
     )

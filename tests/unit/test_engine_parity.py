@@ -8,8 +8,8 @@ import pytest
 
 from velox.domain.daybook import DayBook
 from velox.domain.outcomes import FUNDED_OUTCOMES, OUTCOMES
-from velox.domain.rules.reference import run_path
-from velox.domain.rules.spec import RulesetSpec
+from velox.domain.rules.reference import run_funded_path, run_path
+from velox.domain.rules.spec import FundedStartState, RulesetSpec
 from velox.domain.sizing import IntratradeModel, SizingModel
 from velox.presets import list_presets
 from velox.sim.engine import simulate
@@ -159,3 +159,83 @@ def test_chunked_simulation_matches_single_block(seed):
     chunked = simulate(spec, book, idx, ks, chunk_lanes=21, **kw)  # 7 paths per block
     for f in whole.__dataclass_fields__:
         np.testing.assert_array_equal(getattr(chunked, f), getattr(whole, f), err_msg=f)
+
+
+# ─── resuming an existing funded account ─────────────────────────────────────
+
+
+def _random_start(rng: np.random.Generator, spec: RulesetSpec) -> FundedStartState:
+    """A random, not-yet-breached funded account state."""
+    for _ in range(100):
+        balance = spec.funded_start + float(rng.choice([-600, -200, 0, 300, 900, 1500]))
+        eod = balance + float(rng.choice([0, 0, 250, 700]))
+        days = int(rng.integers(0, 5))
+        state = FundedStartState(
+            balance=balance, eod_peak=eod,
+            equity_peak=None if rng.random() < 0.5 else eod + float(rng.choice([0, 150])),
+            payouts_taken=int(rng.integers(0, 3)), days_since_payout=days,
+            wins_since_payout=int(rng.integers(0, days + 1)))
+        try:
+            spec.funded_account(state)
+        except ValueError:
+            continue
+        return state
+    raise AssertionError("no valid start state found")
+
+
+def _check_funded(spec, book, multipliers, state, n_paths, funded_days, payout_cap, seed):
+    idx = stationary_bootstrap(book.n_days, n_paths, funded_days, block_len=3,
+                               rng=np.random.default_rng(seed))
+    res = simulate(spec, book, idx, multipliers, max_eval_days=0, funded_days=funded_days,
+                   payout_cap=payout_cap, start=state)
+    for m, k in enumerate(multipliers):
+        pnl, adv, units = book.scaled(k, SizingModel())
+        for p in range(n_paths):
+            seq = [(pnl[book.day_slice(d)], adv[book.day_slice(d)], units[book.day_slice(d)])
+                   for d in idx[p]]
+            ref = run_funded_path(spec, seq, state, funded_days=funded_days,
+                                  payout_cap=payout_cap)
+            got = res.lane(m, p)
+            assert got == pytest.approx({f: getattr(ref, f) for f in got}), f"k={k} p={p}"
+    return res
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_parity_from_funded_start_state(seed):
+    rng = np.random.default_rng(3000 + seed)
+    spec = _random_ruleset(rng)
+    book = _book(rng, scale=float(rng.choice([100, 200])))
+    state = _random_start(rng, spec)
+    _check_funded(spec, book, np.array([0.5, 1.0, 1.75]), state, n_paths=40, funded_days=20,
+                  payout_cap=None if seed % 3 else 700.0, seed=seed)
+
+
+def test_funded_start_parity_is_not_vacuous():
+    seen, payouts, locked = set(), 0, 0
+    for seed in range(10):
+        rng = np.random.default_rng(3000 + seed)
+        spec = _random_ruleset(rng)
+        book = _book(rng, scale=float(rng.choice([100, 200])))
+        state = _random_start(rng, spec)
+        locked += state.payouts_taken > 0 and any(
+            getattr(f, "post_payout_lock_offset", None) is not None for f in spec.funded.floors)
+        idx = stationary_bootstrap(book.n_days, 40, 20, block_len=3,
+                                   rng=np.random.default_rng(seed))
+        r = simulate(spec, book, idx, np.array([0.5, 1.0, 1.75]), max_eval_days=0,
+                     funded_days=20, start=state)
+        seen |= {FUNDED_OUTCOMES[i] for i in np.unique(r.funded_outcome)}
+        payouts += int(r.n_payouts.sum())
+    assert {"breached", "survived"} <= seen
+    assert payouts > 0
+    assert locked > 0  # some states start with the post-payout floor lock already on
+
+
+@pytest.mark.parametrize("preset", [p.id for p in list_presets()])
+def test_parity_presets_from_funded_start(preset):
+    spec = next(p for p in list_presets() if p.id == preset)
+    rng = np.random.default_rng(5)
+    book = _book(rng, scale=spec.initial_balance / 40)
+    state = FundedStartState(balance=spec.funded_start + 0.02 * spec.initial_balance,
+                             payouts_taken=1, days_since_payout=3, wins_since_payout=2)
+    _check_funded(spec, book, np.array([0.5, 1.0, 2.0]), state, n_paths=40, funded_days=20,
+                  payout_cap=None, seed=3)

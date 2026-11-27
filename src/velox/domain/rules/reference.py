@@ -16,6 +16,8 @@ the phase has ``stop_on_target``) and at the end of each day. Passing a phase
 starts the next one on a fresh account the following trading day. After the
 last evaluation phase, the optional funded stage runs for ``funded_days``
 trading days, taking payouts at day ends under its payout policy.
+``run_funded_path`` runs that funded stage alone, optionally resuming an
+existing account from a :class:`FundedStartState`.
 
 The day-end lifecycle (``Account.close_day``, ``PhaseSpec.end_day``,
 ``PayoutPolicy.settle_day``) is shared with the vectorised engine; only the
@@ -30,7 +32,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from velox.domain.outcomes import FAIL_OUTCOME, FailReason, FundedOutcome, Outcome
-from velox.domain.rules.spec import Account, PhaseSpec, RulesetSpec
+from velox.domain.rules.spec import Account, FundedStartState, PhaseSpec, RulesetSpec
 
 
 @dataclass
@@ -162,10 +164,33 @@ def run_path(
 
     if r.outcome is not Outcome.PASSED or ruleset.funded is None or not funded_days:
         return r
+    return _run_funded(ruleset, it, ruleset.funded_account(), funded_days, payout_cap, r)
 
-    # ── funded stage ──
+
+def run_funded_path(
+    ruleset: RulesetSpec,
+    days: Iterable[DayTrades],
+    start: FundedStartState | None = None,
+    *,
+    funded_days: int,
+    payout_cap: float | None = None,
+) -> PathResult:
+    """Run only the funded stage, from ``start`` (an existing account) or fresh.
+
+    The evaluation counts as already passed: ``outcome`` is PASSED with no
+    evaluation days. ``n_payouts`` and the payout amounts count only payouts taken
+    during this run, not ``start.payouts_taken``."""
+    if funded_days < 1:
+        raise ValueError("funded_days must be at least 1")
+    acct = ruleset.funded_account(start)
+    r = PathResult(Outcome.PASSED, len(ruleset.phases) - 1, 0, [], 0)
+    return _run_funded(ruleset, iter(days), acct, funded_days, payout_cap, r)
+
+
+def _run_funded(ruleset: RulesetSpec, it: Iterator[DayTrades], acct: Account, funded_days: int,
+                payout_cap: float | None, r: PathResult) -> PathResult:
     f = ruleset.funded
-    acct = Account.fresh(ruleset.funded_start, basis)
+    payouts_before = int(acct.payouts)
     r.funded_outcome = FundedOutcome.INCOMPLETE
     for day in it:
         r.funded_days_used += 1
@@ -178,6 +203,6 @@ def run_path(
         if r.funded_days_used >= funded_days:
             r.funded_outcome = FundedOutcome.SURVIVED
             break
-    r.n_payouts = int(acct.payouts)
+    r.n_payouts = int(acct.payouts) - payouts_before
     r.trader_payouts = r.gross_payouts * f.payout.split
     return r
