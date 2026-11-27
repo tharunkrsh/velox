@@ -169,6 +169,9 @@ other outcome-for-outcome on more than 2,000 randomised multi-stage paths.
 ```bash
 uv run pytest
 uv run ruff check .
+
+# web UI end to end in headless Chrome (Node >= 22; needs `velox serve` running)
+node scripts/ui_smoke.mjs
 ```
 
 The pre-pivot equity backtester is archived on branch `legacy/backtester` and tag
