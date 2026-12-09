@@ -10,10 +10,14 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from velox.domain.leverage import LeverageLimits
+from velox.domain.rules.spec import FundedStartState
 from velox.domain.stats import PnlSummary
 from velox.ingest.quality import DataQualityReport
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.4"  # 1.1: RunConfig.preset_sha256 / trades_sha256; 1.2: RunConfig.start;
+# 1.3: SimulationResult.funded (funded-account outlook), RunConfig.monthly_fee;
+# 1.4: RunConfig.leverage / leverage_k_max
 
 
 class _M(BaseModel):
@@ -48,6 +52,7 @@ class MultiplierStats(_M):
     mean_net_payout: float           # E[trader payouts + fee refund], 0 for failed paths
     # economics
     ev: float                        # mean_net_payout - fee - p_pass * activation_fee
+                                     #   - expected monthly fees
     ev_lo: float                     # 95% CI (normal approximation)
     ev_hi: float
     breakeven_funded_payout: float | None  # fee / p_pass + activation_fee
@@ -106,6 +111,10 @@ class RulesetInfo(_M):
 class RunConfig(_M):
     n_paths: int
     seed: int
+    # reproducibility manifest: (velox_version, preset_sha256, trades_sha256, this
+    # config) determines the result exactly
+    preset_sha256: str
+    trades_sha256: str
     multipliers: list[float]
     resampler: str
     block_len: float
@@ -119,6 +128,57 @@ class RunConfig(_M):
     unit_step: float | None
     max_units: float | None
     intratrade: str
+    # subscription charged every ``trading_days_per_month`` trading days the account is open
+    monthly_fee: float = 0.0
+    trading_days_per_month: int = 21
+    # the existing funded account the run resumed (None = a fresh evaluation, or a fresh
+    # funded account for an instant-funded preset)
+    start: FundedStartState | None = None
+    # broker leverage limits applied to each trade's size, and the largest multiplier at
+    # which none of them cuts a trade (None = no limits given)
+    leverage: LeverageLimits | None = None
+    leverage_k_max: float | None = None
+
+
+class FundedSizeRisk(_M):
+    k: float
+    p_breach_before_payout: Prob     # breached before taking a payout in the horizon
+    p_payout: Prob                   # took at least one payout in the horizon
+    ev: float
+
+
+class SafeSize(_M):
+    """Largest size whose breach-before-payout risk is at most ``max_breach_risk``
+    (judged on the upper end of its 95% interval). ``k`` None = no simulated size is."""
+
+    max_breach_risk: float
+    k: float | None
+    at_grid_edge: bool = False       # k is the largest size simulated: larger may also be
+    risk_per_trade: float | None     # median historical risk per trade x k, when known
+
+
+class FundedOutlook(_M):
+    """What happens next to an account that is already funded (runs that start
+    funded: an instant-funded preset or a resumed account). Probabilities are over
+    all simulated paths at size ``k`` within the funded horizon."""
+
+    k: float
+    payouts_taken_before: int        # payouts already taken when the run starts
+    p_next_payout: Prob              # reach the next payout (the first one in the horizon)
+    p_breach_before_payout: Prob     # breach before that payout
+    p_breach: Prob                   # breach at any point in the horizon
+    p_survive: Prob                  # still open and intact at the end of the horizon
+    p_retired: Prob                  # took the last payout the policy allows
+    mean_payouts: float              # expected number of payouts in the horizon
+    mean_gross_payouts: float        # expected gross amount withdrawn
+    mean_trader_payouts: float       # expected amount to the trader (after the split)
+    mean_monthly_fees: float         # expected subscription fees paid in the horizon
+    next_payout_gross_p50: float | None  # median gross size of the next payout, when paid
+    days_to_next_payout: dict[str, float] | None  # p10..p90 trading days, among paid paths
+    p_paid_by_day: list[float]       # P(next payout taken by funded trading day d), d = 1..
+    breach_reasons: dict[str, float]  # share of all paths breached by each rule type
+    by_size: list[FundedSizeRisk]
+    safe_sizes: list[SafeSize]
 
 
 class InputSummary(_M):
@@ -137,5 +197,6 @@ class SimulationResult(_M):
     recommendation: Recommendation
     stress: list[StressCase]
     fans: list[FanChart]
+    funded: FundedOutlook | None = None  # runs that start funded
     warnings: list[str]
     disclaimers: list[str]

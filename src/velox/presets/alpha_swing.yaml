@@ -1,0 +1,56 @@
+id: alpha-swing
+name: Alpha Capital Group Alpha Swing 100K
+firm: Alpha Capital Group
+version: "2026-11"
+source_urls:
+  - https://alphacapitalgroup.uk/trading-rules/
+  - https://alphacapitalgroup.uk/
+verified_at: 2026-11-30
+needs_verification:
+  - "Account sizes are not on the rules page; 100K is used as an example. All amounts are % of the
+    account size, so pass --balance for your size."
+  - "Profit split: the rules page says it 'depends on the plan and any add-on'; modelled at the
+    80% standard split from the home page (90% add-on not modelled)."
+  - "Daily loss is read as 5% of the account size, balance-based; VELOX measures it from the
+    start-of-day balance (the same when flat at the 00:00 GMT+2 rollover)."
+  - "Daily reset is 00:00 GMT+2; daylight-saving handling is not stated, so a fixed UTC+2 clock is
+    used."
+  - "Qualified-account floors assumed identical to the evaluation. Time limit: none stated.
+    Inactivity (30 days) is not modelled."
+notes:
+  - "Phase 1: 10% target; Phase 2: 5% target; 3 minimum trading days per phase."
+  - "Max drawdown 10% static; daily loss 5% (balance-based); open losses count."
+  - "On-demand payouts only: at least 2% gross profit, and no single trading day may be
+    more than 40% of total cumulative profit (modelled over the account's life,
+    withdrawn profit included)."
+  - "Not affiliated with Alpha Capital Group. Rules modelled from public pages; always confirm on
+    your account."
+initial_balance: 100000
+calendar: {timezone: Etc/GMT-2, rollover: "00:00"}
+phases:
+  - name: Phase 1
+    floors:
+      - {type: daily_loss_limit, pct: 0.05}
+      - {type: static_max_loss, pct: 0.1}
+    pass_conditions:
+      - {type: profit_target, pct: 0.1}
+      - {type: min_trading_days, days: 3}
+  - name: Phase 2
+    floors:
+      - {type: daily_loss_limit, pct: 0.05}
+      - {type: static_max_loss, pct: 0.1}
+    pass_conditions:
+      - {type: profit_target, pct: 0.05}
+      - {type: min_trading_days, days: 3}
+funded:
+  name: Qualified Account
+  floors:
+    - {type: daily_loss_limit, pct: 0.05}
+    - {type: static_max_loss, pct: 0.1}
+  payout:
+    split: 0.80
+    conditions:
+      - {type: payout_consistency, max_share: 0.40, window: lifetime,
+         denominator: total_profit}
+      - {type: amount_limits, min_amount_pct: 0.02}
+  activation_fee: 0

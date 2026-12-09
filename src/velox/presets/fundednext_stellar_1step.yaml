@@ -1,0 +1,45 @@
+id: fundednext-stellar-1step
+name: FundedNext Stellar 1-Step 100K
+firm: FundedNext
+version: "2026-11"
+source_urls:
+  - https://fundednext.com/general-rules/cfds/trading-objectives
+  - https://help.fundednext.com/
+verified_at: 2026-11-30
+needs_verification:
+  - "Account sizes are not listed on the rules page; 100K is used as an example. All amounts are %
+    of the account size, so pass --balance for your size."
+  - "Payout schedule is from help-centre search snippets, not a page read in full: first reward
+    after 21 days, then every 14 days (accounts bought or reset on/after 12 Oct 2026 use a
+    10-business-day cycle). Modelled as first after 15 trading days, then every 10."
+  - "Funded floors assumed identical to the evaluation (3% daily, 6% static)."
+  - "Server-time rollover modelled as 17:00 New York (not stated on the page)."
+  - "The 15% Challenge Phase Reward and scale-up splits are not modelled; 60-day inactivity is not
+    modelled."
+notes:
+  - "One phase: 10% target; 2 minimum trading days; no time limit."
+  - "Daily loss 3% of the initial balance, floating P&L included, reset at 00:00 server time;
+    max loss 6% static from the starting balance."
+  - "80% profit split (90% scale-up and 95% add-on not modelled)."
+  - "Not affiliated with FundedNext. Rules modelled from public pages; always confirm on your
+    account."
+initial_balance: 100000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases:
+  - name: Evaluation
+    floors:
+      - {type: daily_loss_limit, pct: 0.03}
+      - {type: static_max_loss, pct: 0.06}
+    pass_conditions:
+      - {type: profit_target, pct: 0.10}
+      - {type: min_trading_days, days: 2}
+funded:
+  name: FundedNext Account
+  floors:
+    - {type: daily_loss_limit, pct: 0.03}
+    - {type: static_max_loss, pct: 0.06}
+  payout:
+    split: 0.80
+    conditions:
+      - {type: min_days_since_payout, days: 10, first_days: 15}
+  activation_fee: 0

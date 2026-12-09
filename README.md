@@ -125,23 +125,116 @@ Firms check equity *while trades are open*, but most logs only record realised P
 
 The presets in `src/velox/presets/*.yaml` are versioned data. Each one records `source_urls`,
 `verified_at` and the `needs_verification` items it still has open, and covers the evaluation
-phases plus the funded stage. Bundled presets:
+phases plus the funded stage. Each preset names its `firm`; `velox presets`, the API
+(`/api/meta`) and the web UI list presets grouped by firm. Bundled presets:
 
-- `ftmo-2step`
-- `ftmo-1step` (Consistency rule)
-- `ftmo-1step-bestday` (legacy Best Day rule)
-- `topstep-50k` (Combine + Express Funded Account)
+- **Samuel & Co Trading** (see the section below):
+  `samuel-instant-{5k,10k,25k,50k,100k}`, `samuel-qualified-{25k,50k,100k}`,
+  `samuel-advanced-{250k,400k}`
+- **FTMO:** `ftmo-2step`, `ftmo-1step` (Consistency rule), `ftmo-1step-bestday` (legacy Best Day rule)
+- **Topstep:** `topstep-{50k,100k,150k}` (Combine + Express Funded Account, Standard payout path)
+- **Apex Trader Funding:** `apex-eod-50k` (EOD evaluation + Performance Account: safety net,
+  50% consistency, payout cap ladder, 6 payouts)
+- **E8 Markets:** `e8-signature-50k` (futures)
+- **FundingPips:** `fundingpips-2step-flex` (80%), `fundingpips-2step-flex-95` (95%, profitable
+  days), `fundingpips-1step-flex`
+- **FundedNext:** `fundednext-stellar-2step`, `fundednext-stellar-1step`
+- **The5ers:** `the5ers-high-stakes-100k`
+- **Alpha Capital Group:** `alpha-pro-6`, `alpha-pro-8`, `alpha-pro-10`, `alpha-swing`
+
+The CFD presets are % based: pass `--balance` for another account size. Every preset lists what
+it could not confirm under `needs_verification`; read it before trusting a number.
 
 A custom firm is just another YAML file (`--preset path/to/firm.yaml`).
 
 Supported rule types:
 
-- **Floors:** static max loss, EOD trailing max loss and intraday trailing max loss (each with
-  a lock level and an optional post-payout lock), and daily loss limit (fail or halt-for-day).
-- **Pass conditions:** profit target, minimum trading days, best-day consistency
-  (total-profit or positive-days denominator).
-- **Funded stage:** profit split, payout eligibility (days between payouts, winning days over a
-  threshold), payout share/cap, fee refund, activation fee.
+- **Floors:** static max loss (optional post-payout lock), EOD trailing max loss and intraday
+  trailing max loss (each with a lock level and an optional post-payout lock), and daily loss
+  limit (fail or halt-for-day; a `pct` limit is of the account size, or of the day's starting
+  balance with `pct_of: day_start`).
+- **Pass conditions:** profit target, minimum trading days, minimum profitable days
+  (`min_profitable_days`: days whose net P&L reaches a threshold amount or % of the account),
+  best-day consistency (total-profit or positive-days denominator). A phase can also have its own
+  `max_trading_days` limit.
+- **Instant funding:** `phases: []` with a funded stage; the account is funded from day 1.
+- **Funded stage:** profit split, `max_payouts`, fee refund, activation fee, and a list of payout
+  `conditions`: `min_days_since_payout` (with a separate wait before the first payout:
+  `first_days: 0` means on demand), `min_winning_days` (also with `first_days`),
+  `profit_buffer`, `payout_consistency` (lifetime or since the last payout; `strict: true` for
+  "50% or more" wording) and `amount_limits` (share of profit, max amount, a per-payout cap
+  ladder, minimum amount, or `min_amount_pct` of the account size). The older flat payout fields
+  (`min_days_between`, `max_share`, ...) are still accepted.
+
+## Funded-account mode
+
+Already funded? Tell VELOX where the account stands today and it simulates only what comes
+next. Pass the numbers as flags, as a file (`--start-state account.yaml`, keys: `balance`,
+`max_loss_floor`, `eod_peak`, `equity_peak`, `payouts_taken`, `days_since_payout`,
+`wins_since_payout`, `withdrawn_total`, `best_day`, `best_day_since_payout`,
+`balance_after_last_payout`), or both (flags win). The web UI has the same fields under
+"My funded account".
+
+```bash
+velox simulate trades.csv -p samuel-instant-100k --tz America/New_York --fee 0 \
+  --monthly-fee 150 --start-balance 102000 --start-floor 97500 --start-payouts 0
+```
+
+- `--start-floor` is the max-loss level your dashboard shows. VELOX works out the trailing peak
+  from it, and rejects a level the preset's rules cannot produce from your state (a sign that
+  the preset, the account size or the payouts taken do not match your account).
+- Other flags: `--start-peak` (high-water mark), `--start-payouts`, `--start-days` (trading days
+  since the last payout), `--start-withdrawn`, `--start-best-day`,
+  `--start-best-day-since-payout` (defaults to `--start-best-day` before the first payout),
+  `--start-after-payout`.
+- The challenge and activation fees are sunk once you are funded, so a resumed run does not
+  charge them. If the firm refunds the challenge fee with the first payout and you have not
+  had one yet, pass the fee you paid with `--fee` and the refund is counted.
+- A balance at or below a floor is rejected: that account has already breached.
+
+Runs that start funded (a resumed account, or any instant-funded preset) add a **funded
+outlook** to the result (`SimulationResult.funded`, the tearsheet and the web UI):
+
+- P(reach the next payout) and P(breach before it), with 95% Wilson intervals; P(any breach),
+  P(still open) at the end of the horizon;
+- expected number of payouts, gross amount, amount to you after the split, and monthly fees;
+- days to the next payout (p10-p90) and P(paid by day d); median size of that payout;
+- breaches by rule;
+- breach-before-payout risk at every size, and the largest size whose risk is at most 5%, 10%
+  and 20% (judged on the upper end of the 95% interval), as a risk per trade when the log has
+  a risk column.
+
+`--monthly-fee` (any preset) subtracts a subscription from EV for every full
+`--days-per-month` (default 21) trading days the account stays open; the first month is taken
+to be in `--fee`. These are probabilities from your past trades, not advice.
+
+## Samuel & Co Trading
+
+Rules checked on 2026-11-30 against samuelandcotrading.com (the Get Funded page, the Get Funded
+Programme Agreement and its Appendix A, the Instant Funding Trader Agreement and the Jan 2026
+info packs). Each preset lists its sources and open questions.
+
+| Preset | Evaluation | Daily loss | Max loss | Payouts |
+|---|---|---|---|---|
+| `samuel-instant-*` (5K-100K) | none | 3% | 5% trailing the closed balance, locks at the start; locks at the start on the first payout | 3% buffer stays in; best day <= 25% of lifetime profit; first on demand, then every 21 trading days |
+| `samuel-qualified-*` (25K-100K) | none | 3% | as Instant | as Instant, every 10 trading days (14 calendar days) |
+| `samuel-advanced-*` (250K, 400K) | 10% target | 5% | 6% static; locks at the start on the first payout | first on demand, then every 21 trading days |
+
+All pay 80%, and the trading day rolls at 17:00 New York time. Fees are in GBP on the site:
+convert them to USD for `--fee` / `--monthly-fee`.
+
+Open questions (also listed in each preset):
+
+- The payout cadence after the first payout is 30 days on one official page and 14 on two
+  others. The Instant presets use about 30 days; change `min_days_since_payout` to 10 for 14.
+- Is the daily loss % of the starting balance (modelled) or of the day's reference level
+  (`pct_of: day_start`)?
+- Does floating P&L count against the max loss (modelled: yes)?
+- Advanced: the payout request policy (withdraw only profit above a 3% cushion, at least 1% of
+  the account per request) is a VELOX assumption, not a firm rule. Withdrawing all profit would
+  breach. Whether the funded account continues from the passed balance is not published.
+- Not modelled: the 30-day inactivity breach, the 3-minute news blackout, and positions held
+  over the 17:00 rollover.
 
 VELOX is not affiliated with any prop firm. Firm rules change often, so confirm them on your
 own account. Nothing here is financial advice.
@@ -170,9 +263,18 @@ other outcome-for-outcome on more than 2,000 randomised multi-stage paths.
 uv run pytest
 uv run ruff check .
 
-# web UI end to end in headless Chrome (Node >= 22; needs `velox serve` running)
+# web UI end to end (Playwright, part of the suite; skipped if Chromium is missing)
+uv run playwright install chromium        # once
+uv run pytest tests/ui                    # VELOX_UI_SHOTS=<dir> saves screenshots
+
+# fallback without Playwright: headless Chrome over CDP (Node >= 22; needs `velox serve`)
 node scripts/ui_smoke.mjs
 ```
+
+`tests/ui/test_web_ui.py` starts the app on a free port and drives it like a trader: presets
+grouped by firm, every Samuel & Co preset, each fixture export, inline validation of bad
+input, an evaluation run, a funded-account run, both downloads, the "results out of date"
+banner, remembered settings, and phone width in light and dark.
 
 The pre-pivot equity backtester is archived on branch `legacy/backtester` and tag
 `v0-legacy-backtester`.

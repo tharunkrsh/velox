@@ -1,0 +1,45 @@
+id: samuel-advanced-400k
+name: Samuel & Co Get Funded Advanced 400K
+firm: Samuel & Co Trading
+version: "2026-11"
+source_urls:
+  - "https://www.samuelandcotrading.com/get-funded/"
+  - "https://www.samuelandcotrading.com/terms-conditions/get-funded-agreement/"
+  - "https://www.samuelandcotrading.com/wp-content/uploads/2025/12/Get-Funded-Programme-Info-Pack-Jan-2026-Final.pdf"
+  - "https://www.samuelandcotrading.com/product/advanced-get-funded-400k/"
+verified_at: 2026-11-30
+needs_verification:
+  - "Payout request policy is a VELOX assumption, not a firm rule: the trader is modelled as withdrawing only profit above 3% of the account (leaving a 3% cushion above the floor, which locks at the starting balance on the first payout; withdrawing all profit breaches the account) and only in amounts of at least 1% of the account. Edit the profit_buffer and amount_limits conditions to match how you withdraw."
+  - "Evaluation to funded: whether the funded account continues from the passed balance or restarts at the account size, and whether evaluation profit is withdrawable, is not published. Modelled as a restart at the account size."
+  - "Max loss is 'static (using CLOSED BALANCE)'; whether floating losses count is not stated. Modelled as an equity check (conservative); set includes_floating: false for the closed-balance reading."
+  - "Daily loss: 5% of the starting balance (the Get Funded page figures); the agreement example takes the % of the day's reference level (set pct_of: day_start). Reference level is max(prior EOD balance, equity) at 17:00 New York; VELOX uses the start-of-day balance."
+  - "Payout cadence (every 30 calendar days after the first) is modelled as 21 trading days."
+  - "Inactivity (no trade for 30 consecutive days = breach) and the 3-minute news blackout are not modelled."
+  - "Minimum trading days and time limit in the evaluation: none published."
+notes:
+  - "One-step evaluation: 10% profit target ($40,000), daily loss 5% ($20,000), static max loss 6% ($24,000)."
+  - "Setup fee GBP 3,500 including the first month, then GBP 120 per month (excl. VAT). Pass --fee and --monthly-fee in USD."
+  - "Lock Upon Payout is on by default: at the first payout request the max-loss floor moves up to the starting balance permanently. A paid add-on (25% of the price) disables it; for that, use a custom preset without post_payout_lock_offset."
+  - "First payout at any time once funded, then every 30 days. 80% profit split."
+  - "Not affiliated with Samuel & Co Trading. Rules modelled from public pages; always confirm on your account."
+initial_balance: 400000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases:
+  - name: Evaluation
+    floors:
+      - {type: daily_loss_limit, pct: 0.05}
+      - {type: static_max_loss, pct: 0.06}
+    pass_conditions:
+      - {type: profit_target, pct: 0.10}
+funded:
+  name: Advanced Funded Account
+  floors:
+    - {type: daily_loss_limit, pct: 0.05}
+    - {type: static_max_loss, pct: 0.06, post_payout_lock_offset: 0}
+  payout:
+    split: 0.80
+    conditions:
+      - {type: profit_buffer, pct: 0.03}
+      - {type: min_days_since_payout, days: 21, first_days: 0}
+      - {type: amount_limits, min_amount_pct: 0.01}
+  activation_fee: 0

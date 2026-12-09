@@ -19,9 +19,10 @@ trading days, taking payouts at day ends under its payout policy.
 ``run_funded_path`` runs that funded stage alone, optionally resuming an
 existing account from a :class:`FundedStartState`.
 
-The day-end lifecycle (``Account.close_day``, ``PhaseSpec.end_day``,
-``PayoutPolicy.settle_day``) is shared with the vectorised engine; only the
-per-trade loop below is implemented separately in each engine.
+The day-end lifecycle (``Account.close_day``, then
+:func:`velox.domain.rules.lifecycle.day_end`: phase passes, timeouts, funded
+breaches, payouts) is shared with the vectorised engine, run here on a single
+lane; only the per-trade loop below is implemented separately in each engine.
 """
 
 from __future__ import annotations
@@ -31,8 +32,22 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from velox.domain.outcomes import FAIL_OUTCOME, FailReason, FundedOutcome, Outcome
-from velox.domain.rules.spec import Account, FundedStartState, PhaseSpec, RulesetSpec
+from velox.domain.outcomes import (
+    FUNDED_OUTCOMES,
+    NONE,
+    OUTCOMES,
+    FailReason,
+    FundedOutcome,
+    Outcome,
+)
+from velox.domain.rules.lifecycle import DayFlags, StagePlan, day_end
+from velox.domain.rules.spec import (
+    FLOOR_TYPES,
+    Account,
+    FundedStartState,
+    PhaseSpec,
+    RulesetSpec,
+)
 
 
 @dataclass
@@ -44,7 +59,9 @@ class PathResult:
     consistency_delay_days: int        # days between first hitting the target and passing
     fail_rule: str | None = None
     halted_days: int = 0               # evaluation days cut short by a halt_day rule
-    eod_balances: list[float] = field(default_factory=list)  # per eval day, current phase
+    # EOD balance per day of the evaluation (all phases), or of the funded stage when the
+    # path starts funded (instant funding or a resumed account)
+    eod_balances: list[float] = field(default_factory=list)
     # funded stage (only when the evaluation passed and a funded spec + horizon are given)
     funded_outcome: FundedOutcome | None = None
     funded_days_used: int = 0
@@ -52,6 +69,8 @@ class PathResult:
     n_payouts: int = 0
     gross_payouts: float = 0.0
     trader_payouts: float = 0.0        # split x gross (fee refunds are added by the caller)
+    first_payout_day: int | None = None  # funded day of the first payout in this run
+    first_payout_gross: float = 0.0      # gross amount of that payout
 
 
 DayTrades = tuple[np.ndarray, np.ndarray, np.ndarray]  # (pnl, adverse, units) for one day
@@ -126,45 +145,9 @@ def run_path(
 ) -> PathResult:
     """Run one path. ``days`` is consumed lazily; a caller can keep iterating it
     afterwards to start a new attempt on the following day."""
-    it: Iterator[DayTrades] = iter(days)
-    basis = ruleset.initial_balance
-    phase_idx = 0
-    phase = ruleset.phases[0]
-    acct = Account.fresh(basis, basis)
-    r = PathResult(Outcome.INCOMPLETE, 0, 0, [], 0)
-
-    # ── evaluation ──
-    for day in it:
-        r.days_used += 1
-        end = _run_day(phase.floors, phase, acct, day)
-        if end.fail_rule is not None:
-            r.eod_balances.append(float(acct.balance))
-            r.outcome, r.fail_rule = FAIL_OUTCOME[end.fail_reason], end.fail_rule
-            r.phase_reached = phase_idx
-            return r
-        r.halted_days += end.halted
-        acct.close_day()
-        r.eod_balances.append(float(acct.balance))
-
-        passed, delay = phase.end_day(acct, r.days_used, end.passed_intraday)
-        if passed:
-            r.phase_pass_days.append(r.days_used)
-            r.consistency_delay_days += int(delay)
-            if phase_idx == len(ruleset.phases) - 1:
-                r.outcome = Outcome.PASSED
-                break
-            phase_idx += 1
-            phase = ruleset.phases[phase_idx]
-            acct = Account.fresh(basis, basis)
-
-        if max_days is not None and r.days_used >= max_days:
-            r.outcome = Outcome.TIMEOUT
-            break
-    r.phase_reached = phase_idx
-
-    if r.outcome is not Outcome.PASSED or ruleset.funded is None or not funded_days:
-        return r
-    return _run_funded(ruleset, it, ruleset.funded_account(), funded_days, payout_cap, r)
+    plan = StagePlan.from_spec(ruleset, max_eval_days=max_days, funded_days=funded_days or 0,
+                               payout_cap=payout_cap)
+    return _run(plan, iter(days))
 
 
 def run_funded_path(
@@ -182,27 +165,68 @@ def run_funded_path(
     during this run, not ``start.payouts_taken``."""
     if funded_days < 1:
         raise ValueError("funded_days must be at least 1")
-    acct = ruleset.funded_account(start)
-    r = PathResult(Outcome.PASSED, len(ruleset.phases) - 1, 0, [], 0)
-    return _run_funded(ruleset, iter(days), acct, funded_days, payout_cap, r)
+    if ruleset.funded is None:
+        raise ValueError(f"'{ruleset.id}' has no funded stage to start from")
+    plan = StagePlan.from_spec(ruleset, max_eval_days=0, funded_days=funded_days,
+                               payout_cap=payout_cap,
+                               start=start if start is not None
+                               else FundedStartState(balance=ruleset.funded_start))
+    return _run(plan, iter(days))
 
 
-def _run_funded(ruleset: RulesetSpec, it: Iterator[DayTrades], acct: Account, funded_days: int,
-                payout_cap: float | None, r: PathResult) -> PathResult:
-    f = ruleset.funded
-    payouts_before = int(acct.payouts)
-    r.funded_outcome = FundedOutcome.INCOMPLETE
-    for day in it:
-        r.funded_days_used += 1
-        end = _run_day(f.floors, None, acct, day)
-        if end.fail_rule is not None:
-            r.funded_outcome, r.funded_fail_rule = FundedOutcome.BREACHED, end.fail_rule
-            break
-        traded = acct.close_day()
-        r.gross_payouts += float(f.payout.settle_day(acct, traded, payout_cap))
-        if r.funded_days_used >= funded_days:
-            r.funded_outcome = FundedOutcome.SURVIVED
-            break
-    r.n_payouts = int(acct.payouts) - payouts_before
-    r.trader_payouts = r.gross_payouts * f.payout.split
-    return r
+_LANE = np.zeros(1, dtype=np.int64)  # the single lane's index
+
+
+def _run(plan: StagePlan, it: Iterator[DayTrades]) -> PathResult:
+    """Run one lane through the shared stage lifecycle, one day at a time, stopping
+    as soon as the path ends (so ``it`` is not read past its last used day)."""
+    lanes = plan.start_lanes(1)
+    phase_pass_days: list[int] = []
+    eod_balances: list[float] = []
+    stage = int(lanes.stage[0])
+    starts_funded = plan.first_stage == plan.FUNDED
+    if stage != plan.DONE:
+        for day in it:
+            acct = lanes.acct.scalar(0)
+            end = _run_day(plan.floors(stage), plan.phase(stage), acct, day)
+            failed = end.fail_rule is not None
+            traded = bool(acct.close_day()) if not failed else False
+            lanes.acct.put(_LANE, acct)
+            if (stage == plan.FUNDED) == starts_funded:  # the stage the run started in
+                eod_balances.append(float(acct.balance))
+            passed = day_end(plan, lanes, _LANE, np.array([stage]), DayFlags.one(
+                failed=failed, halted=end.halted, passed=end.passed_intraday,
+                fail_reason=end.fail_reason, fail_rule=end.fail_rule, traded=traded))
+            if len(passed):
+                phase_pass_days.append(int(lanes.days_used[0]))
+            stage = int(lanes.stage[0])
+            if stage == plan.DONE:
+                break
+    return _decode(plan, lanes, phase_pass_days, eod_balances)
+
+
+def _decode(plan: StagePlan, lanes, phase_pass_days: list[int],
+            eod_balances: list[float]) -> PathResult:
+    outcome = OUTCOMES[int(lanes.outcome[0])]
+    stage = int(lanes.stage[0])
+    phase_reached = (stage if outcome is Outcome.INCOMPLETE else int(lanes.phase_reached[0]))
+    fo = int(lanes.f_outcome[0])
+    gross = float(lanes.gross[0])
+    return PathResult(
+        outcome=outcome, phase_reached=phase_reached, days_used=int(lanes.days_used[0]),
+        phase_pass_days=phase_pass_days, consistency_delay_days=int(lanes.delay[0]),
+        fail_rule=_floor(lanes.fail_rule[0]), halted_days=int(lanes.halted_days[0]),
+        eod_balances=eod_balances,
+        funded_outcome=None if fo == NONE else FUNDED_OUTCOMES[fo],
+        funded_days_used=int(lanes.f_days[0]), funded_fail_rule=_floor(lanes.f_fail_rule[0]),
+        n_payouts=int(lanes.acct.payouts[0] - lanes.payouts_before[0]),
+        gross_payouts=gross,
+        trader_payouts=gross * plan.funded.payout.split if plan.funded is not None else 0.0,
+        first_payout_day=(None if int(lanes.first_pay_day[0]) == NONE
+                          else int(lanes.first_pay_day[0])),
+        first_payout_gross=float(lanes.first_pay_gross[0]),
+    )
+
+
+def _floor(code) -> str | None:
+    return None if int(code) == NONE else FLOOR_TYPES[int(code)]

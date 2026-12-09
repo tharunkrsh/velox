@@ -132,6 +132,9 @@ check("meta loaded", true);
 check("default paths", (await evaluate(`document.forms[0].elements.n_paths.value`)) === "10000");
 check("default haircuts", (await evaluate(`document.forms[0].elements.haircuts.value`)) === "0.25, 0.5");
 check("intra-trade models", (await evaluate(`document.querySelectorAll('#intratrade option').length`)) >= 4);
+check("presets grouped by firm",
+  (await evaluate(`[...document.querySelectorAll('#preset optgroup')].map((g) => g.label).join("|")`))
+    .includes("Samuel & Co Trading"));
 
 await set("preset", "topstep-50k");
 await set("tz", "America/Chicago", "input");
@@ -152,7 +155,7 @@ await waitFor(INSPECTED);
 
 await evaluate(`document.getElementById('run').click()`);
 check("fee is required", await waitFor(
-  `!document.getElementById('error').hidden && /challenge fee/.test(document.getElementById('error').textContent)`, 3000));
+  `!document.getElementById('error').hidden && /fee/i.test(document.getElementById('error').textContent)`, 3000));
 
 await set("format", "tradovate");
 check("commission shown for gross-P&L formats", !(await hidden("commission-field")));
@@ -166,7 +169,7 @@ check("run button disabled while running", await waitFor(`document.getElementByI
 check("simulation finished", await waitFor(`/^Done in/.test(document.getElementById('status').textContent)`, 120000),
       `${await text("status")} ${await text("error")}`);
 check("report rendered", await evaluate(`!document.getElementById('results').hidden
-  && document.querySelectorAll('#velox-root .tile').length === 4
+  && document.querySelectorAll('#velox-root .tile').length === 5
   && document.querySelectorAll('#velox-root svg.chart').length >= 3`));
 check("error cleared", await hidden("error"));
 check("run button re-enabled", !(await evaluate(`document.getElementById('run').disabled`)));
@@ -176,6 +179,29 @@ const html = await download("dl-html");
 check("tearsheet download", html === "velox-topstep-50k-tearsheet.html|blob:", html);
 const json = await download("dl-json");
 check("JSON download", json === "velox-topstep-50k-result.json|blob:", json);
+
+// funded-account mode: an instant-funded preset resumed from the dashboard numbers
+await set("preset", "samuel-instant-100k");
+check("instant-funded preset opens the funded section",
+      await evaluate(`document.getElementById('funded-start').open`));
+const fillStart = (floor) => evaluate(`(() => { const f = document.forms[0].elements;
+  document.getElementById('fee').value = '0'; f.monthly_fee.value = '150';
+  f.start_balance.value = '102000'; f.start_max_loss_floor.value = ${JSON.stringify(floor)};
+  document.getElementById('status').textContent = ''; document.getElementById('run').click(); })()`);
+await fillStart("95000");
+check("a floor the rules cannot produce is rejected", await waitFor(
+  `!document.getElementById('error').hidden && /does not fit the rules/.test(document.getElementById('error').textContent)`, 60000),
+  await text("error"));
+await fillStart("97500");
+check("funded simulation finished", await waitFor(`/^Done in/.test(document.getElementById('status').textContent)`, 120000),
+      `${await text("status")} ${await text("error")}`);
+check("funded outlook rendered", await evaluate(`(() => {
+  const t = document.getElementById('velox-root').textContent;
+  return /Reach your first payout/.test(t) && /Breach before that payout/.test(t)
+    && /When your first payout arrives/.test(t) && !/Pass probability by position size/.test(t)
+    && document.querySelectorAll('#velox-root svg.chart').length >= 4; })()`));
+await evaluate(`window.scrollTo(0, 0)`);
+await screenshot("ui_funded.png", 1280);
 
 await evaluate(`window.scrollTo(0, 0)`);
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });

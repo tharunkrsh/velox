@@ -24,24 +24,27 @@ from __future__ import annotations
 
 import re
 import threading
+from contextlib import contextmanager
 from importlib import resources
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 from pydantic_core import to_jsonable_python
 
 import velox
+from velox.app import intake
+from velox.app.intake import InputError
 from velox.app.simulation import SimulationRequest, run_simulation
 from velox.domain.daybook import build_daybook
 from velox.domain.rules.spec import RulesetSpec
 from velox.domain.sizing import IntratradeModel
 from velox.domain.stats import PnlSummary, summarize
 from velox.domain.trades import TradeLog
-from velox.ingest import FORMATS, GROSS_PNL_FORMATS, load_trades
+from velox.ingest import FORMATS, GROSS_PNL_FORMATS
 from velox.ingest.quality import DataQualityReport, assess
-from velox.presets import list_presets, parse_preset
+from velox.presets import firm_of, presets_by_firm
 from velox.report.html import render_html
 from velox.result import SCHEMA_VERSION, SimulationResult
 
@@ -57,11 +60,14 @@ class ApiLimits(BaseModel):
     max_haircuts: int = 4
     max_horizon_days: int = 500       # max_eval_days + funded_days
     max_concurrent_simulations: int = 2
+    # account sizes past this are typos, and lose cent precision in the floor checks
+    max_balance: float = 1e9
 
 
 class PresetInfo(BaseModel):
     id: str
     name: str
+    firm: str                # prop firm ("Other" when the preset does not say)
     version: str
     verified_at: str
     initial_balance: float
@@ -76,7 +82,7 @@ class PresetInfo(BaseModel):
 class FormatInfo(BaseModel):
     id: str
     gross_pnl: bool          # P&L is gross of commission, so commission_per_unit applies
-    needs_timezone: bool     # timestamps never carry a UTC offset
+    needs_timezone: bool     # timestamps never carry a UTC offset (cTrader's usually do)
 
 
 class Meta(BaseModel):
@@ -111,7 +117,7 @@ _CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'
 TradeLogFile = Annotated[UploadFile, File(description="Trade log CSV/TSV export")]
 PresetId = Annotated[str, Form(description="Bundled preset id")]
 PresetFile = Annotated[UploadFile | None, File(description="Custom preset YAML (overrides id)")]
-FormatField = Annotated[Literal["generic", "mt5", "tradovate"], Form()]
+FormatField = Annotated[Literal["generic", "mt5", "tradovate", "ctrader"], Form()]
 TzField = Annotated[str | None, Form(description="IANA zone of naive timestamps")]
 CommissionField = Annotated[float, Form(ge=0)]
 BalanceField = Annotated[float | None, Form(gt=0)]
@@ -120,7 +126,8 @@ IntraField = Annotated[IntratradeModel, Form()]
 
 def _preset_info(spec: RulesetSpec) -> PresetInfo:
     return PresetInfo(
-        id=spec.id, name=spec.name, version=spec.version, verified_at=str(spec.verified_at),
+        id=spec.id, name=spec.name, firm=firm_of(spec), version=spec.version,
+        verified_at=str(spec.verified_at),
         initial_balance=spec.initial_balance, phases=[p.name for p in spec.phases],
         funded=spec.funded.name if spec.funded else None,
         activation_fee=spec.funded.activation_fee if spec.funded else 0.0,
@@ -133,17 +140,19 @@ def _unprocessable(message: str) -> HTTPException:
     return HTTPException(status_code=422, detail=message)
 
 
-def _validation_message(e: ValidationError) -> str:
-    parts = []
-    for err in e.errors():
-        loc = ".".join(str(x) for x in err["loc"])
-        parts.append(f"{loc}: {err['msg']}" if loc else err["msg"])
-    return "; ".join(parts)
+@contextmanager
+def _as_422():
+    """Bad user input (:class:`InputError`) becomes HTTP 422 with its message."""
+    try:
+        yield
+    except InputError as e:
+        raise _unprocessable(str(e)) from e
 
 
 def create_app(limits: ApiLimits | None = None) -> FastAPI:
     limits = limits or ApiLimits()
-    bundled = {s.id: s for s in list_presets()}
+    # grouped by firm (the UI shows one option group per firm, in this order)
+    bundled = {s.id: s for specs in presets_by_firm().values() for s in specs}
     slots = threading.BoundedSemaphore(limits.max_concurrent_simulations)
 
     api = FastAPI(title="VELOX", version=velox.__version__,
@@ -163,38 +172,27 @@ def create_app(limits: ApiLimits | None = None) -> FastAPI:
 
     def resolve_ruleset(preset: str, preset_file: UploadFile | None,
                         balance: float | None) -> RulesetSpec:
-        if preset_file is not None and preset_file.filename:
-            try:
-                spec = parse_preset(read_upload(preset_file, "the preset file"))
-            except ValidationError as e:
-                raise _unprocessable(f"invalid preset: {_validation_message(e)}") from e
-            except ValueError as e:
-                raise _unprocessable(str(e)) from e
-        else:
-            # bundled ids only: never resolve a server-side file path from a request
-            if preset not in bundled:
-                raise _unprocessable(
-                    f"unknown preset '{preset}' (bundled: {', '.join(sorted(bundled))})")
-            spec = bundled[preset]
-        return spec.with_balance(balance) if balance else spec
+        # bundled ids only: never resolve a server-side file path from a request
+        if balance is not None and balance > limits.max_balance:
+            raise _unprocessable(f"balance {balance:,.0f} is above the {limits.max_balance:,.0f} "
+                                 "limit; enter the account size in dollars")
+        ref = (read_upload(preset_file, "the preset file")
+               if preset_file is not None and preset_file.filename else preset)
+        with _as_422():
+            return intake.resolve_ruleset(ref, balance, allow_paths=False)
 
     def parse_log(file: UploadFile, fmt: str, tz: str | None, commission: float) -> TradeLog:
         data = read_upload(file, "the trade log")
-        try:
-            return load_trades(data, fmt, tz or None,  # type: ignore[arg-type]
-                               commission_per_unit=commission)
-        except ValueError as e:  # TradeLogError included
-            raise _unprocessable(str(e)) from e
+        with _as_422():
+            return intake.load_log(data, fmt, tz, commission)
 
     def parse_request(raw: str) -> SimulationRequest:
-        try:
-            req = SimulationRequest.model_validate_json(raw)
-        except ValidationError as e:
-            raise _unprocessable(f"invalid settings: {_validation_message(e)}") from e
+        with _as_422():
+            req = intake.parse_request(raw)
         checks = [
             (req.n_paths <= limits.max_paths, f"n_paths is capped at {limits.max_paths:,}"),
-            (len(req.multipliers()) <= limits.max_sizes,
-             f"the size grid has {len(req.multipliers())} multipliers; the cap is "
+            (req.n_multipliers() <= limits.max_sizes,
+             f"the size grid has {req.n_multipliers()} multipliers; the cap is "
              f"{limits.max_sizes} (raise k_step or narrow k_min..k_max)"),
             (len(req.haircuts) <= limits.max_haircuts,
              f"at most {limits.max_haircuts} edge haircuts"),
@@ -238,7 +236,7 @@ def create_app(limits: ApiLimits | None = None) -> FastAPI:
             velox_version=velox.__version__, schema_version=SCHEMA_VERSION,
             presets=[_preset_info(s) for s in bundled.values()],
             formats=[FormatInfo(id=f, gross_pnl=f in GROSS_PNL_FORMATS,
-                                needs_timezone=f != "generic") for f in FORMATS],
+                                needs_timezone=f in ("mt5", "tradovate")) for f in FORMATS],
             intratrade_models=[m.value for m in IntratradeModel],
             defaults=defaults, limits=limits,
         )
@@ -251,6 +249,8 @@ def create_app(limits: ApiLimits | None = None) -> FastAPI:
                 intratrade: IntraField = IntratradeModel.AUTO) -> InspectResult:
         spec = resolve_ruleset(preset, preset_file, balance)
         log = parse_log(file, format, tz, commission_per_unit)
+        with _as_422():
+            intake.check_intratrade(log, intratrade)
         book = build_daybook(log, spec.calendar, intratrade)
         return InspectResult(
             ruleset=_preset_info(spec), quality=assess(log, spec.calendar, intratrade),
@@ -267,6 +267,8 @@ def create_app(limits: ApiLimits | None = None) -> FastAPI:
         spec = resolve_ruleset(preset, preset_file, balance)
         req = parse_request(request)
         log = parse_log(file, format, tz, commission_per_unit)
+        with _as_422():
+            intake.prepare_run(spec, log, req)
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "the simulator is busy with other runs; try again shortly")
         try:

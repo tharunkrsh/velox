@@ -28,6 +28,8 @@ class FundedOutcome(StrEnum):
     BREACHED = "breached"      # a funded fail rule was hit
     SURVIVED = "survived"      # reached the funded horizon intact
     INCOMPLETE = "incomplete"  # ran out of trade history (replay)
+    RETIRED = "retired"        # took the payout policy's last allowed payout (max_payouts);
+                               # appended last so existing codes keep their values
 
 
 FAIL_OUTCOME = {FailReason.DAILY_LOSS: Outcome.FAIL_DAILY_LOSS,

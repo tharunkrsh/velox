@@ -13,15 +13,16 @@
   <header class="app-head">
     <div class="eyebrow">VELOX</div>
     <h1>Prop-firm challenge simulator</h1>
-    <p class="sub">Upload your trade log, pick a challenge, and see your pass probability and the
-      position size that maximises expected value. The server runs on this machine and keeps
-      nothing between requests.</p>
+    <p class="sub">Upload your trade log, pick your firm's rules, and see how likely you are to
+      pass (or, on a funded account, to reach your next payout before a breach) at each position
+      size. Results are probabilities from your own past trades, not advice. Everything runs on
+      this machine; nothing is stored.</p>
   </header>
 
   <form id="sim-form" class="card" novalidate>
     <div class="form-grid">
       <fieldset>
-        <legend>Trade log</legend>
+        <legend><span class="step">1</span> Trade log</legend>
         <label class="field wide">
           <span class="label">File</span>
           <input type="file" name="file" id="file" accept=".csv,.tsv,.txt,text/csv" required>
@@ -32,6 +33,7 @@
             <option value="generic">Generic CSV</option>
             <option value="mt5">MetaTrader 5 positions</option>
             <option value="tradovate">Tradovate performance</option>
+            <option value="ctrader">cTrader history</option>
           </select>
         </label>
         <label class="field">
@@ -41,31 +43,79 @@
         </label>
         <label class="field" id="commission-field" hidden>
           <span class="label">Commission per contract (round turn)</span>
-          <input type="number" name="commission_per_unit" id="commission" min="0" step="0.01" value="0">
+          <input type="number" name="commission_per_unit" id="commission" min="0" max="1000" step="any" value="0">
           <span class="hint">Tradovate reports gross P&amp;L.</span>
         </label>
       </fieldset>
 
       <fieldset>
-        <legend>Challenge</legend>
+        <legend><span class="step">2</span> Firm and account</legend>
         <label class="field wide">
           <span class="label">Rule preset</span>
           <select name="preset" id="preset"></select>
           <span class="hint" id="preset-hint"></span>
         </label>
+        <details class="field wide questions" id="preset-questions" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
         <label class="field">
-          <span class="label">Challenge fee you pay ($)</span>
-          <input type="number" name="challenge_fee" id="fee" min="0" step="1" required>
+          <span class="label">Challenge or setup fee you pay ($)</span>
+          <input type="number" name="challenge_fee" id="fee" min="0" max="1000000" step="any" required
+                 inputmode="decimal" placeholder="e.g. 99">
+          <span class="hint">0 if you already paid it (a funded account) or it was free.</span>
+        </label>
+        <label class="field">
+          <span class="label">Monthly fee ($)</span>
+          <input type="number" name="monthly_fee" id="monthly-fee" min="0" max="100000" step="any" data-req inputmode="decimal">
+          <span class="hint">Subscription charged each month the account stays open, after the first. 0 if none.</span>
         </label>
         <label class="field">
           <span class="label">Account size ($)</span>
-          <input type="number" name="balance" id="balance" min="1" step="1">
+          <input type="number" name="balance" id="balance" min="1" max="1000000000" step="any" inputmode="decimal">
           <span class="hint">Leave blank for the preset size.</span>
         </label>
       </fieldset>
     </div>
 
     <div id="inspect" class="inspect" aria-live="polite" hidden></div>
+
+    <details class="advanced" id="funded-start">
+      <summary>My funded account (optional)</summary>
+      <p class="hint" id="funded-start-hint">Already funded? Enter where your account stands today
+        to simulate only what comes next: the evaluation is skipped, and the results show your
+        chance of reaching the next payout before a breach. The challenge fee counts as already
+        paid (enter 0 above). Amounts are in the funded account's own units.</p>
+      <div class="form-grid three">
+        <label class="field"><span class="label">Current balance ($)</span>
+          <input type="number" name="start_balance" step="any" max="1000000000" data-start>
+          <span class="hint">Required to use this section.</span></label>
+        <label class="field"><span class="label">Max-loss level on your dashboard ($)</span>
+          <input type="number" name="start_max_loss_floor" step="any" max="1000000000" data-start>
+          <span class="hint">The balance at which the drawdown rule breaches you. Blank = worked out from the peaks below.</span></label>
+        <label class="field"><span class="label">Highest end-of-day balance ($)</span>
+          <input type="number" name="start_eod_peak" step="any" max="1000000000" data-start>
+          <span class="hint">Blank = the current balance (or from the max-loss level).</span></label>
+        <label class="field"><span class="label">Highest balance after a trade ($)</span>
+          <input type="number" name="start_equity_peak" step="any" max="1000000000" data-start></label>
+        <label class="field"><span class="label">Balance right after your last payout ($)</span>
+          <input type="number" name="start_balance_after_last_payout" step="any" max="1000000000" data-start>
+          <span class="hint">Blank if no payout yet.</span></label>
+        <label class="field"><span class="label">Payouts taken</span>
+          <input type="number" name="start_payouts_taken" min="0" step="1" data-start data-int></label>
+        <label class="field"><span class="label">Trading days since last payout</span>
+          <input type="number" name="start_days_since_payout" min="0" step="1" data-start data-int></label>
+        <label class="field"><span class="label">Winning days since last payout</span>
+          <input type="number" name="start_wins_since_payout" min="0" step="1" data-start data-int></label>
+        <label class="field"><span class="label">Total withdrawn so far ($)</span>
+          <input type="number" name="start_withdrawn_total" min="0" step="any" max="1000000000" data-start></label>
+        <label class="field"><span class="label">Best day ever ($)</span>
+          <input type="number" name="start_best_day" step="any" max="1000000000" data-start>
+          <span class="hint">For consistency rules.</span></label>
+        <label class="field"><span class="label">Best day since last payout ($)</span>
+          <input type="number" name="start_best_day_since_payout" step="any" max="1000000000" data-start></label>
+      </div>
+    </details>
 
     <details class="advanced">
       <summary>Advanced settings</summary>
@@ -96,6 +146,8 @@
           <input type="number" name="max_eval_days" min="1" step="1" data-req data-int></label>
         <label class="field"><span class="label">Funded horizon (trading days)</span>
           <input type="number" name="funded_days" min="0" step="1" data-req data-int></label>
+        <label class="field"><span class="label">Trading days per billing month</span>
+          <input type="number" name="trading_days_per_month" min="1" max="31" step="1" data-req data-int></label>
         <label class="field"><span class="label">Payout cap ($)</span>
           <input type="number" name="payout_cap" min="1" step="1" data-req>
           <span class="hint">Blank = no cap.</span></label>
@@ -115,13 +167,15 @@
 
     <div class="actions">
       <button type="submit" id="run" class="primary">Run simulation</button>
+      <span id="spinner" class="spinner" aria-hidden="true" hidden></span>
       <span id="status" class="status" aria-live="polite"></span>
     </div>
+    <div id="error" class="error" role="alert" hidden></div>
   </form>
 
-  <div id="error" class="error" role="alert" hidden></div>
-
-  <section id="results" hidden>
+  <section id="results" hidden aria-live="polite">
+    <div id="stale" class="stale" hidden>Your inputs have changed since this result was computed.
+      Run the simulation again to update it.</div>
     <div class="result-actions">
       <button type="button" id="dl-html">Download tearsheet (HTML)</button>
       <button type="button" id="dl-json">Download result (JSON)</button>

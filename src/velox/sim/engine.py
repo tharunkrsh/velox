@@ -2,10 +2,11 @@
 
 Runs every (multiplier, path) pair as one *lane*. The loop is time-major (over
 simulated days, then over the j-th trade of the day) and every operation is
-vectorised across lanes. Rule maths and the day-end lifecycle (day close, phase
-pass check, payouts) are shared with the reference engine: the methods in
-:mod:`velox.domain.rules.spec` accept an :class:`Account` whose fields are NumPy
-arrays, so both engines evaluate identical code. Only the per-trade loop is
+vectorised across lanes. Rule maths (:mod:`velox.domain.rules.spec`) and the
+day-end stage lifecycle (:mod:`velox.domain.rules.lifecycle`: phase passes,
+timeouts, funded breaches, payouts) are shared with the reference engine; they
+accept an :class:`Account` whose fields are NumPy arrays, so both engines
+evaluate identical code. Only the per-trade loop is
 written twice; parity with the reference engine
 (:mod:`velox.domain.rules.reference`) is enforced by
 ``tests/unit/test_engine_parity.py`` and both engines run the hand-computed
@@ -22,27 +23,20 @@ from dataclasses import dataclass
 import numpy as np
 
 from velox.domain.daybook import DayBook
-from velox.domain.outcomes import (
-    FAIL_OUTCOME,
-    FUNDED_CODE,
-    FUNDED_OUTCOMES,
-    NONE,
-    OUTCOME_CODE,
-    OUTCOMES,
-    FundedOutcome,
-    Outcome,
-)
+from velox.domain.outcomes import FUNDED_OUTCOMES, NONE, OUTCOMES
+from velox.domain.rules.lifecycle import FAIL_CODE, DayFlags, StagePlan, day_end
 from velox.domain.rules.spec import (
     FLOOR_CODE,
     FLOOR_TYPES,
     Account,
     FundedStartState,
     RulesetSpec,
+    money_le,
 )
 from velox.domain.sizing import SizingModel
 
-_O, _FO, _R, _NONE = OUTCOME_CODE, FUNDED_CODE, FLOOR_CODE, NONE
-_FAIL_CODE = {reason: _O[o] for reason, o in FAIL_OUTCOME.items()}
+_R, _NONE = FLOOR_CODE, NONE
+_FAIL_CODE = FAIL_CODE
 
 
 @dataclass(frozen=True)
@@ -62,8 +56,12 @@ class LaneResults:
     n_payouts: np.ndarray
     gross_payouts: np.ndarray
     trader_payouts: np.ndarray
-    # (n_recorded, n_paths, max_eval_days) eval EOD balance per recorded multiplier, NaN after end
-    eval_balances: np.ndarray | None
+    first_payout_day: np.ndarray   # funded day of the run's first payout, -1 = none
+    first_payout_gross: np.ndarray  # gross amount of that payout, 0 = none
+    # (n_recorded, n_paths, n_days) EOD balance per recorded multiplier, NaN after the stage
+    # ends: of the evaluation (n_days = max_eval_days), or of the funded stage when the run
+    # starts funded (instant funding or a resumed account; n_days = funded_days)
+    stage_balances: np.ndarray | None
 
     def lane(self, m: int, p: int) -> dict[str, object]:
         """Decoded result of one lane, keyed like the reference engine's ``PathResult``."""
@@ -83,28 +81,10 @@ class LaneResults:
             "n_payouts": int(self.n_payouts[m, p]),
             "gross_payouts": float(self.gross_payouts[m, p]),
             "trader_payouts": float(self.trader_payouts[m, p]),
+            "first_payout_day": (None if self.first_payout_day[m, p] == _NONE
+                                 else int(self.first_payout_day[m, p])),
+            "first_payout_gross": float(self.first_payout_gross[m, p]),
         }
-
-
-@dataclass
-class _DayFlags:
-    """Per-lane results of one simulated day."""
-
-    failed: np.ndarray     # a fail rule was hit
-    halted: np.ndarray     # a halt_day rule stopped trading for the day
-    passed: np.ndarray     # all pass conditions held intraday (stop_on_target)
-    fail_code: np.ndarray  # OUTCOME_CODE of the failure, NONE otherwise
-    fail_rule: np.ndarray  # FLOOR_CODE of the failing rule, NONE otherwise
-    traded: np.ndarray     # completed the day with >= 1 executed trade (and did not fail)
-
-    @classmethod
-    def empty(cls, n: int) -> _DayFlags:
-        return cls(*(np.zeros(n, dtype=bool) for _ in range(3)), np.full(n, _NONE),
-                   np.full(n, _NONE), np.zeros(n, dtype=bool))
-
-    def put(self, idx: np.ndarray, other: _DayFlags) -> None:
-        for f in self.__dataclass_fields__:
-            getattr(self, f)[idx] = getattr(other, f)
 
 
 def _first_max_hit(floors, values, a: Account, mask_rule):
@@ -117,13 +97,13 @@ def _first_max_hit(floors, values, a: Account, mask_rule):
         if not mask_rule(r):
             continue
         f = np.broadcast_to(np.asarray(r.floor(a), dtype=float), (n,))
-        hit = ((values <= f) if r.breach_on_touch else (values < f)) & (f > best)
+        hit = r.hits(values, f) & (f > best)
         best = np.where(hit, f, best)
         choice = np.where(hit, i, choice)
     return choice, best
 
 
-def _run_day_group(floors, phase, a: Account, base, ntr, pnl_f, adv_f, live_f) -> _DayFlags:
+def _run_day_group(floors, phase, a: Account, base, ntr, pnl_f, adv_f, live_f) -> DayFlags:
     """One trading day for a group of lanes in the same stage; updates ``a`` in place.
 
     Mirrors ``reference._run_day``; lanes stop for the day on fail, halt or an
@@ -184,12 +164,12 @@ def _run_day_group(floors, phase, a: Account, base, ntr, pnl_f, adv_f, live_f) -
         mf = const_float
         for r in moving_float:
             mf = np.maximum(mf, r.floor(a))
-        near = trough <= mf
+        near = money_le(trough, mf)  # superset of every rule's hits() test
         if has_close:
             mc = const_close
             for r in moving_close:
                 mc = np.maximum(mc, r.floor(a))
-            near |= settle <= mc
+            near |= money_le(settle, mc)
         near &= live
 
         eq_pre = a.equity_peak
@@ -243,7 +223,7 @@ def _run_day_group(floors, phase, a: Account, base, ntr, pnl_f, adv_f, live_f) -
                 passed[cx[done]] = True
                 stopped[cx[done]] = True
     traded = a.close_day(keep=~failed)
-    return _DayFlags(failed, halted, passed, code, rule_ix, traded)
+    return DayFlags(failed, halted, passed, code, rule_ix, traded)
 
 
 def simulate(
@@ -310,15 +290,6 @@ def _simulate_block(
     if n_cols < horizon:
         raise ValueError(f"day_idx has {n_cols} columns, need {horizon}")
     L, T = M * P, book.n_trades
-    n_phases = len(ruleset.phases)
-    funded = ruleset.funded if funded_days else None
-    FUNDED, DONE = n_phases, n_phases + 1
-    if start is not None:
-        if funded is None:
-            raise ValueError("starting from a funded state needs a funded stage and "
-                             "funded_days >= 1")
-        if max_eval_days:
-            raise ValueError("max_eval_days must be 0 when starting from a funded state")
 
     # per-multiplier scaled trades, flattened [m * T + trade]
     scaled = [book.scaled(k, sizing) for k in multipliers]
@@ -330,130 +301,63 @@ def _simulate_block(
     lane_p = np.tile(np.arange(P), M)
     trade_base = lane_m * T
 
-    basis = ruleset.initial_balance
-    st = Account.lanes(L, basis, basis)
-    stage = np.zeros(L, dtype=np.int64)
-
-    out_outcome = np.full(L, _O[Outcome.INCOMPLETE])
-    out_fail_rule = np.full(L, _NONE)
-    out_phase = np.zeros(L, dtype=np.int64)
-    days_used = np.zeros(L, dtype=np.int64)
-    delay = np.zeros(L, dtype=np.int64)
-    halted_days = np.zeros(L, dtype=np.int64)
-    f_outcome = np.full(L, _NONE)
-    if start is not None:  # resume an existing funded account: the evaluation is behind it
-        st = ruleset.funded_account(start).repeat(L)
-        stage[:] = FUNDED
-        out_outcome[:] = _O[Outcome.PASSED]
-        out_phase[:] = n_phases - 1
-        f_outcome[:] = _FO[FundedOutcome.INCOMPLETE]
-    payouts_before = st.payouts.copy()
-    f_fail_rule = np.full(L, _NONE)
-    f_days = np.zeros(L, dtype=np.int64)
-    gross = np.zeros(L)
+    plan = StagePlan.from_spec(ruleset, max_eval_days=max_eval_days, funded_days=funded_days,
+                               payout_cap=payout_cap, start=start)
+    lanes = plan.start_lanes(L)
+    st, stage, n_phases = lanes.acct, lanes.stage, plan.n_phases
 
     rec_lanes = (np.concatenate([np.arange(m * P, (m + 1) * P) for m in record_multipliers])
                  if record_multipliers else np.zeros(0, dtype=np.int64))
-    rec = np.full((len(rec_lanes), max_eval_days), np.nan) if record_multipliers else None
-
-    def stage_floors(s: int):
-        return funded.floors if s == FUNDED else ruleset.phases[s].floors
+    starts_funded = plan.first_stage == plan.FUNDED
+    rec_stage = plan.FUNDED if starts_funded else None  # None = any evaluation phase
+    rec_days = plan.funded_days if starts_funded else max_eval_days
+    rec_count = lanes.f_days if starts_funded else lanes.days_used
+    rec = np.full((len(rec_lanes), rec_days), np.nan) if record_multipliers else None
 
     for t in range(horizon):
-        active = np.flatnonzero(stage != DONE)
+        active = np.flatnonzero(stage != plan.DONE)
         if not len(active):
             break
         day = day_idx[lane_p[active], t]
         first = book.offsets[day]
         ntr = counts[day]
 
-        today = _DayFlags.empty(L)
+        today = DayFlags.empty(L)
         open_stage = stage[active]  # stage of each active lane at the start of the day
         for s in np.unique(open_stage):
             gsel = open_stage == s
             g = active[gsel]
-            loc = st.take(g)
+            whole = len(g) == L  # every lane in one group: work on the accounts in place
+            loc = st if whole else st.take(g)
             today.put(g, _run_day_group(
-                stage_floors(int(s)), ruleset.phases[s] if s < n_phases else None,
+                plan.floors(int(s)), plan.phase(int(s)),
                 loc, trade_base[g] + first[gsel], ntr[gsel], pnl_f, adv_f, live_f))
-            st.put(g, loc)
-        failed = today.failed
-
-        # ── end of day (accounts already closed per group) ──
-        # evaluation lanes
-        ev = active[open_stage < n_phases]
-        days_used[ev] += 1
-        if rec is not None:
-            in_rec = np.isin(rec_lanes, ev)
-            col = days_used[rec_lanes[in_rec]] - 1
-            rec[np.flatnonzero(in_rec), col] = st.balance[rec_lanes[in_rec]]
-        ev_fail = ev[failed[ev]]
-        out_outcome[ev_fail] = today.fail_code[ev_fail]
-        out_fail_rule[ev_fail] = today.fail_rule[ev_fail]
-        out_phase[ev_fail] = stage[ev_fail]
-        stage[ev_fail] = DONE
-        ev = ev[~failed[ev]]
-        halted_days[ev] += today.halted[ev]
-
-        ev_stage = stage[ev].copy()  # snapshot: a lane passes at most one phase per day
-        for s in range(n_phases):
-            ls = ev[ev_stage == s]
-            if not len(ls):
-                continue
-            a = st.take(ls)
-            ok, d = ruleset.phases[s].end_day(a, days_used[ls], today.passed[ls])
-            st.target_day[ls] = a.target_day  # the only field end_day writes
-            delay[ls] += d
-            pl = ls[ok]
-            if not len(pl):
-                continue
-            if s == n_phases - 1:
-                out_outcome[pl] = _O[Outcome.PASSED]
-                out_phase[pl] = s
-                if funded is not None:
-                    stage[pl] = FUNDED
-                    st.reset(pl, ruleset.funded_start)
-                    f_outcome[pl] = _FO[FundedOutcome.INCOMPLETE]
-                else:
-                    stage[pl] = DONE
+            if whole:
+                lanes.acct = st = loc
             else:
-                stage[pl] = s + 1
-                st.reset(pl, basis)
+                st.put(g, loc)
 
-        still = ev[stage[ev] < n_phases]
-        to = still[days_used[still] >= max_eval_days]
-        out_outcome[to] = _O[Outcome.TIMEOUT]
-        out_phase[to] = stage[to]
-        stage[to] = DONE
+        if rec is not None:  # EOD balances, before a passed phase resets them
+            ev = active[open_stage < n_phases if rec_stage is None else open_stage == rec_stage]
+            in_rec = np.isin(rec_lanes, ev)
+            col = rec_count[rec_lanes[in_rec]]
+            rec[np.flatnonzero(in_rec), col] = st.balance[rec_lanes[in_rec]]
+        day_end(plan, lanes, active, open_stage, today)
 
-        # funded lanes (those that were funded at the start of this day)
-        fl = active[open_stage == FUNDED]
-        if len(fl):
-            f_days[fl] += 1
-            br = fl[failed[fl]]
-            f_outcome[br] = _FO[FundedOutcome.BREACHED]
-            f_fail_rule[br] = today.fail_rule[br]
-            stage[br] = DONE
-            fl = fl[~failed[fl]]
-            a = st.take(fl)
-            gross[fl] += funded.payout.settle_day(a, today.traded[fl], payout_cap)
-            st.put(fl, a)
-            fin = fl[f_days[fl] >= funded_days]
-            f_outcome[fin] = _FO[FundedOutcome.SURVIVED]
-            stage[fin] = DONE
-
+    funded = plan.funded
     split = funded.payout.split if funded is not None else 0.0
 
     def sh(x):
         return x.reshape(M, P)
 
     return LaneResults(
-        multipliers=multipliers, outcome=sh(out_outcome), fail_rule=sh(out_fail_rule),
-        phase_reached=sh(out_phase), days_used=sh(days_used),
-        consistency_delay_days=sh(delay), halted_days=sh(halted_days),
-        funded_outcome=sh(f_outcome), funded_fail_rule=sh(f_fail_rule),
-        funded_days_used=sh(f_days), n_payouts=sh(st.payouts - payouts_before),
-        gross_payouts=sh(gross),
-        trader_payouts=sh(gross * split),
-        eval_balances=None if rec is None else rec.reshape(-1, P, max_eval_days),
+        multipliers=multipliers, outcome=sh(lanes.outcome), fail_rule=sh(lanes.fail_rule),
+        phase_reached=sh(lanes.phase_reached), days_used=sh(lanes.days_used),
+        consistency_delay_days=sh(lanes.delay), halted_days=sh(lanes.halted_days),
+        funded_outcome=sh(lanes.f_outcome), funded_fail_rule=sh(lanes.f_fail_rule),
+        funded_days_used=sh(lanes.f_days), n_payouts=sh(st.payouts - lanes.payouts_before),
+        gross_payouts=sh(lanes.gross),
+        trader_payouts=sh(lanes.gross * split),
+        first_payout_day=sh(lanes.first_pay_day), first_payout_gross=sh(lanes.first_pay_gross),
+        stage_balances=None if rec is None else rec.reshape(-1, P, rec_days),
     )

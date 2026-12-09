@@ -29,3 +29,26 @@ Thumbs.db
 # Generated reports / local runs
 out/
 *.report.html
+
+# Hypothesis example database
+.hypothesis/
+
+# Momentum research: broker data and reviewer scratch stay local (public repo)
+momentum/data/
+momentum/review_*/
+my_first_run.html
+
+# Leftovers from the old equity backtester (archived on branch legacy/backtester)
+/api/
+/core/
+/dashboard/
+/data/
+/signals/
+/research/
+/main.py
+/run_backtest.py
+/startuplocal.md
+/docker-compose.yml
+/dashboard.png
+/results1.png
+/results2.png

@@ -1,0 +1,56 @@
+id: fundingpips-2step-flex
+name: FundingPips 2-Step Flex 100K (80% bi-weekly)
+firm: FundingPips
+version: "2026-11"
+source_urls:
+  - https://help.fundingpips.com/en/articles/47835196271249
+verified_at: 2026-11-30
+needs_verification:
+  - "Daily loss baseline is the higher of the day's opening balance and opening equity; VELOX uses
+    the start-of-day balance (identical when you are flat at the 00:00 platform-time rollover)."
+  - "Reward cycle (every 14 calendar days after the first executed trade on the Master Account) is
+    modelled as 10 trading days."
+  - "Master Account floors assumed identical to the evaluation (the page states the 12% limit
+    applies across both phases and the Master Account)."
+  - "Inactivity (30 days), news-window profit deduction and the striking system are not modelled."
+notes:
+  - "Sizes $5K-$100K; amounts are % of the account size, so pass --balance for another size."
+  - "Phase 1: 10% target; Phase 2: 8% target; 1 minimum trading day each on the 80% split
+    (accounts bought before 26 Aug 2026 have no minimum)."
+  - "Daily loss 4% of the day's baseline (higher of opening balance/equity), floating P&L
+    included; max loss 12% static from the account size. Reset 00:00 platform time (21:00 UTC
+    summer / 22:00 UTC winter = 17:00 New York)."
+  - "Bi-weekly 80% reward: every 14 calendar days, no other requirement; minimum reward 1% of the
+    account size (gross)."
+  - "For the 95% split (3 profitable days of >= 0.5% per phase and per cycle) see
+    fundingpips-2step-flex-95."
+  - "Not affiliated with FundingPips. Rules modelled from public pages; always confirm on your
+    account."
+initial_balance: 100000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases:
+  - name: Phase 1
+    floors:
+      - {type: daily_loss_limit, pct: 0.04, pct_of: day_start}
+      - {type: static_max_loss, pct: 0.12}
+    pass_conditions:
+      - {type: profit_target, pct: 0.10}
+      - {type: min_trading_days, days: 1}
+  - name: Phase 2
+    floors:
+      - {type: daily_loss_limit, pct: 0.04, pct_of: day_start}
+      - {type: static_max_loss, pct: 0.12}
+    pass_conditions:
+      - {type: profit_target, pct: 0.08}
+      - {type: min_trading_days, days: 1}
+funded:
+  name: Master Account (bi-weekly 80%)
+  floors:
+    - {type: daily_loss_limit, pct: 0.04, pct_of: day_start}
+    - {type: static_max_loss, pct: 0.12}
+  payout:
+    split: 0.80
+    conditions:
+      - {type: min_days_since_payout, days: 10}
+      - {type: amount_limits, min_amount_pct: 0.01}
+  activation_fee: 0

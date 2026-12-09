@@ -10,21 +10,24 @@ Commands:
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 import typer
 
-from velox.domain.daybook import build_daybook
-from velox.domain.outcomes import Outcome
+from velox.app import intake
+from velox.app.intake import InputError
+from velox.domain.daybook import DayBook, build_daybook
+from velox.domain.outcomes import FundedOutcome, Outcome
 from velox.domain.rules.reference import PathResult, run_path
 from velox.domain.rules.spec import RulesetSpec
 from velox.domain.sizing import IntratradeModel, SizingModel
 from velox.domain.stats import summarize
-from velox.domain.trades import TradeLog, TradeLogError
-from velox.ingest import load_trades
+from velox.domain.trades import TradeLog
 from velox.ingest.quality import assess
-from velox.presets import list_presets, load_preset
+from velox.presets import presets_by_firm
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="Prop-firm challenge survival & position-sizing simulator.")
@@ -32,7 +35,8 @@ app = typer.Typer(add_completion=False, no_args_is_help=True,
 LogArg = Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Trade log CSV")]
 PresetOpt = Annotated[str, typer.Option("--preset", "-p", help="Preset id or YAML path")]
 TzOpt = Annotated[str | None, typer.Option("--tz", help="Source timezone of naive timestamps")]
-FmtOpt = Annotated[str, typer.Option("--format", "-f", help="generic | mt5 | tradovate")]
+FmtOpt = Annotated[str, typer.Option("--format", "-f",
+                                     help="generic | mt5 | tradovate | ctrader")]
 CommOpt = Annotated[float, typer.Option(
     "--commission-per-unit", help="Round-turn commission per contract to deduct. Tradovate "
     "only (it reports gross P&L); other formats are already net and reject it")]
@@ -40,39 +44,64 @@ BalanceOpt = Annotated[float | None, typer.Option("--balance", help="Override ac
 IntraOpt = Annotated[IntratradeModel, typer.Option("--intratrade", help="Floating-loss model")]
 
 
-def _load(log: Path, fmt: str, tz: str | None, commission: float = 0.0) -> TradeLog:
-    try:
-        return load_trades(log, fmt, tz, commission_per_unit=commission)  # type: ignore[arg-type]
-    except (TradeLogError, ValueError) as e:
-        typer.secho(f"error: {e}", fg="red", err=True)
-        raise typer.Exit(2) from e
+def _fail(message: str) -> typer.Exit:
+    """Print ``message`` as an error; the caller raises the returned Exit (code 2)."""
+    typer.secho(f"error: {message}", fg="red", err=True)
+    return typer.Exit(2)
 
 
-def _ruleset(preset: str, balance: float | None) -> RulesetSpec:
-    try:
-        spec = load_preset(preset)
-    except KeyError as e:
-        typer.secho(f"error: {e.args[0]}", fg="red", err=True)
-        raise typer.Exit(2) from e
-    return spec.with_balance(balance) if balance else spec
+def _user_errors(command):
+    """Report :class:`InputError` (bad user input) as a clean error with exit code 2."""
+    @functools.wraps(command)
+    def run(*args, **kwargs):
+        try:
+            return command(*args, **kwargs)
+        except InputError as e:
+            raise _fail(str(e)) from e
+    return run
+
+
+def _inputs(log: Path, preset: str, tz: str | None, fmt: str, commission: float,
+            balance: float | None, intratrade: IntratradeModel
+            ) -> tuple[TradeLog, RulesetSpec, DayBook]:
+    """The trade log, the rule set and the log's day book (or an InputError)."""
+    if balance is not None and not balance > 0:
+        raise InputError(f"--balance must be a positive account size, got {balance:g}")
+    trades = intake.load_log(log, fmt, tz, commission)
+    spec = intake.resolve_ruleset(preset, balance, allow_paths=True)
+    intake.check_intratrade(trades, intratrade)
+    return trades, spec, build_daybook(trades, spec.calendar, intratrade)
+
+
+def _check_writable(path: Path | None, flag: str) -> None:
+    """Fail before a long run, not after it, when an output cannot be written."""
+    if path is None:
+        return
+    if path.is_dir():
+        raise _fail(f"{flag} {path} is a folder; give a file name")
+    if not path.parent.is_dir():
+        raise _fail(f"{flag}: folder {path.parent} does not exist")
 
 
 @app.command()
 def presets() -> None:
-    """List bundled rule presets."""
-    for s in list_presets():
-        typer.echo(f"{s.id:<14} {s.name}  (balance {s.initial_balance:,.0f}, "
-                   f"verified {s.verified_at}, {len(s.needs_verification)} open questions)")
+    """List bundled rule presets, grouped by prop firm."""
+    groups = presets_by_firm()
+    width = max(len(s.id) for specs in groups.values() for s in specs) + 2
+    for i, (firm, specs) in enumerate(groups.items()):
+        typer.echo(("\n" if i else "") + firm)
+        for s in specs:
+            typer.echo(f"  {s.id:<{width}} {s.name}  (balance {s.initial_balance:,.0f}, "
+                       f"verified {s.verified_at}, {len(s.needs_verification)} open questions)")
 
 
 @app.command()
+@_user_errors
 def inspect(log: LogArg, preset: PresetOpt, tz: TzOpt = None, fmt: FmtOpt = "generic",
             intratrade: IntraOpt = IntratradeModel.AUTO, commission: CommOpt = 0.0) -> None:
     """Parse a trade log and report data quality under a preset's trading-day calendar."""
-    trades = _load(log, fmt, tz, commission)
-    spec = _ruleset(preset, None)
+    trades, spec, book = _inputs(log, preset, tz, fmt, commission, None, intratrade)
     q = assess(trades, spec.calendar, intratrade)
-    book = build_daybook(trades, spec.calendar, intratrade)
     t, d = summarize(trades.pnl), summarize(book.daily_pnl())
     typer.echo(f"{q.n_trades} trades over {q.n_trading_days} trading days "
                f"({q.first_trade:%Y-%m-%d} to {q.last_trade:%Y-%m-%d}, {spec.calendar.timezone} "
@@ -92,6 +121,16 @@ def _pf(v: float | None) -> str:
 
 
 def _describe(r: PathResult, spec: RulesetSpec) -> str:
+    if spec.instant_funded:
+        paid = (f"{r.n_payouts} payouts, {r.gross_payouts:,.2f} gross "
+                f"({r.trader_payouts:,.2f} to you)")
+        match r.funded_outcome:
+            case FundedOutcome.BREACHED:
+                return (f"BREACHED: {r.funded_fail_rule} on funded day {r.funded_days_used}; "
+                        f"{paid}")
+            case _:
+                return (f"NOT BREACHED: history ran out after {r.funded_days_used} funded "
+                        f"days; {paid}")
     phase = spec.phases[min(r.phase_reached, len(spec.phases) - 1)].name
     match r.outcome:
         case Outcome.PASSED:
@@ -103,6 +142,7 @@ def _describe(r: PathResult, spec: RulesetSpec) -> str:
 
 
 @app.command()
+@_user_errors
 def replay(log: LogArg, preset: PresetOpt, tz: TzOpt = None, fmt: FmtOpt = "generic",
            balance: BalanceOpt = None, intratrade: IntraOpt = IntratradeModel.AUTO,
            k: Annotated[float, typer.Option("--k", help="Size multiplier")] = 1.0,
@@ -112,10 +152,16 @@ def replay(log: LogArg, preset: PresetOpt, tz: TzOpt = None, fmt: FmtOpt = "gene
                help="After a fail/pass, start a new attempt on the next day")] = True,
            commission: CommOpt = 0.0) -> None:
     """Replay the actual trade history, in order, through the challenge rules."""
-    trades = _load(log, fmt, tz, commission)
-    spec = _ruleset(preset, balance)
-    book = build_daybook(trades, spec.calendar, intratrade)
+    if not k > 0:
+        raise _fail(f"--k must be a positive size multiplier, got {k:g}")
+    for flag, v in (("--unit-step", unit_step), ("--max-units", max_units)):
+        if v is not None and not v > 0:
+            raise _fail(f"{flag} must be > 0, got {v:g}")
+    _, spec, book = _inputs(log, preset, tz, fmt, commission, balance, intratrade)
     pnl, adv, units = book.scaled(k, SizingModel(unit_step=unit_step, max_units=max_units))
+    if not np.any(units > 0):
+        raise _fail(f"at x{k:g} with unit step {unit_step:g} every trade rounds to 0 units"
+                    if unit_step else f"at x{k:g} no trade has a positive size")
     day_iter = iter([(pnl[book.day_slice(d)], adv[book.day_slice(d)], units[book.day_slice(d)])
                      for d in range(book.n_days)])
 
@@ -123,20 +169,26 @@ def replay(log: LogArg, preset: PresetOpt, tz: TzOpt = None, fmt: FmtOpt = "gene
                f"intra-trade model: {book.intratrade}")
     n, day0 = 0, 0
     while True:
-        r = run_path(spec, day_iter)
-        if r.days_used == 0:
+        # an instant-funded account has no evaluation: replay its funded stage to the end
+        # of the history (or a breach)
+        r = run_path(spec, day_iter, funded_days=book.n_days if spec.instant_funded else None)
+        used = r.funded_days_used if spec.instant_funded else r.days_used
+        if used == 0:
             break
         n += 1
         start = str(book.days[day0])
         typer.echo(f"  attempt {n} (from {start}): {_describe(r, spec)}")
-        day0 += r.days_used
-        if r.outcome is Outcome.INCOMPLETE or not attempts:
+        day0 += used
+        unfinished = (r.funded_outcome is not FundedOutcome.BREACHED if spec.instant_funded
+                      else r.outcome is Outcome.INCOMPLETE)
+        if unfinished or not attempts:
             break
     for note in spec.needs_verification:
         typer.secho(f"rule caveat: {note}", fg="yellow")
 
 
 @app.command()
+@_user_errors
 def simulate(
     log: LogArg, preset: PresetOpt,
     fee: Annotated[float, typer.Option("--fee", help="Challenge fee you pay per attempt")],
@@ -160,26 +212,71 @@ def simulate(
     out: Annotated[Path | None, typer.Option("--out", help="HTML tearsheet path")] = None,
     json_out: Annotated[Path | None, typer.Option("--json", help="SimulationResult JSON path")]
     = None,
+    monthly_fee: Annotated[float, typer.Option(
+        "--monthly-fee", help="Subscription charged per month the account stays open "
+                              "(the first month is taken to be in --fee)")] = 0.0,
+    days_per_month: Annotated[int, typer.Option(
+        "--days-per-month", help="Trading days per billing month")] = 21,
+    start_state: Annotated[Path | None, typer.Option(
+        "--start-state", exists=True, dir_okay=False,
+        help="YAML/JSON file describing your existing funded account (balance, eod_peak, "
+             "payouts_taken, days_since_payout, ...): simulate only what comes next")] = None,
+    start_balance: Annotated[float | None, typer.Option(
+        "--start-balance", help="Funded mode: your account's current balance")] = None,
+    start_floor: Annotated[float | None, typer.Option(
+        "--start-floor", help="Funded mode: the max-loss (drawdown) level your dashboard "
+                              "shows now")] = None,
+    start_peak: Annotated[float | None, typer.Option(
+        "--start-peak", help="Funded mode: highest end-of-day balance (high-water mark)")] = None,
+    start_payouts: Annotated[int | None, typer.Option(
+        "--start-payouts", help="Funded mode: payouts taken so far")] = None,
+    start_days: Annotated[int | None, typer.Option(
+        "--start-days", help="Funded mode: trading days since the last payout (or since "
+                             "funding)")] = None,
+    start_withdrawn: Annotated[float | None, typer.Option(
+        "--start-withdrawn", help="Funded mode: total gross amount withdrawn so far")] = None,
+    start_best_day: Annotated[float | None, typer.Option(
+        "--start-best-day", help="Funded mode: best day P&L ever (consistency rules)")] = None,
+    start_best_day_since_payout: Annotated[float | None, typer.Option(
+        "--start-best-day-since-payout",
+        help="Funded mode: best day P&L since the last payout (defaults to --start-best-day "
+             "before the first payout)")] = None,
+    start_after_payout: Annotated[float | None, typer.Option(
+        "--start-after-payout", help="Funded mode: balance right after the last payout")]
+    = None,
+    leverage: Annotated[str | None, typer.Option(
+        "--leverage", help="Broker leverage limits: inline 'fx=50,metals=50,indices=10,"
+        "oil=5,crypto=2', or a YAML file with classes, symbols and fx_rates. Each trade is "
+        "cut to the size the margin allows")] = None,
 ) -> None:
     """Monte Carlo the challenge across position sizes and write the tearsheet."""
     import time
 
-    from velox.app.simulation import SimulationRequest, run_simulation
+    from velox.app.simulation import run_simulation
     from velox.report.html import render_html
 
-    trades = _load(log, fmt, tz, commission)
-    spec = _ruleset(preset, balance)
+    _check_writable(json_out, "--json")
+    _check_writable(out, "--out")
+    trades, spec, _ = _inputs(log, preset, tz, fmt, commission, balance, intratrade)
     try:
-        req = SimulationRequest(
-            challenge_fee=fee, activation_fee=activation_fee, n_paths=paths, seed=seed,
-            k_min=k_min, k_max=k_max, k_step=k_step, resampler=resampler, block_len=block_len,
-            max_eval_days=max_eval_days, funded_days=funded_days, payout_cap=payout_cap,
-            haircuts=[float(h) for h in haircuts.split(",") if h.strip()],
-            unit_step=unit_step, max_units=max_units, intratrade=intratrade,
-        )
-    except ValueError as e:
-        typer.secho(f"error: {e}", fg="red", err=True)
-        raise typer.Exit(2) from e
+        cuts = [float(h) for h in haircuts.split(",") if h.strip()]
+    except ValueError as e:  # a --haircuts entry that is not a number
+        raise InputError(f"invalid settings: {e}") from e
+    req = intake.parse_request(dict(
+        challenge_fee=fee, activation_fee=activation_fee, n_paths=paths, seed=seed,
+        k_min=k_min, k_max=k_max, k_step=k_step, resampler=resampler, block_len=block_len,
+        max_eval_days=max_eval_days, funded_days=funded_days, payout_cap=payout_cap,
+        haircuts=cuts, unit_step=unit_step, max_units=max_units, intratrade=intratrade,
+        monthly_fee=monthly_fee, trading_days_per_month=days_per_month,
+        start=intake.parse_start_state(start_state, dict(
+            balance=start_balance, max_loss_floor=start_floor, eod_peak=start_peak,
+            payouts_taken=start_payouts, days_since_payout=start_days,
+            withdrawn_total=start_withdrawn, best_day=start_best_day,
+            best_day_since_payout=start_best_day_since_payout,
+            balance_after_last_payout=start_after_payout)),
+        leverage=intake.parse_leverage(leverage),
+    ))
+    intake.prepare_run(spec, trades, req)
 
     t0 = time.perf_counter()
     result = run_simulation(trades, spec, req)
@@ -188,6 +285,36 @@ def simulate(
     by_k = {g.k: g for g in result.grid}
     cur, best = by_k[rec.k_current], by_k[rec.k]
     typer.echo(f"{spec.name}: {len(result.grid)} sizes x {paths:,} paths in {elapsed:.1f}s")
+    if req.start is not None:
+        typer.echo(f"  resuming your funded account at balance {req.start.balance:,.2f}, "
+                   f"{req.start.payouts_taken} payouts taken; evaluation skipped")
+    if result.funded is not None:
+        typer.echo(f"  at your size x{cur.k:g}: EV {cur.ev:+,.0f} [{cur.ev_lo:+,.0f}, "
+                   f"{cur.ev_hi:+,.0f}]")
+        typer.echo(f"  best EV      x{best.k:g}: EV {best.ev:+,.0f} [{best.ev_lo:+,.0f}, "
+                   f"{best.ev_hi:+,.0f}]")
+        _echo_outlook(result.funded)
+    else:
+        _echo_eval(cur, best)
+    for s in result.stress:
+        passed = ("" if result.funded is not None
+                  else f"pass {s.at_base_recommendation.p_pass.p:.1%}, ")
+        typer.echo(f"  {s.haircut:.0%} edge haircut: best x{s.recommended_k:g}; "
+                   f"x{best.k:g} -> {passed}EV {s.at_base_recommendation.ev:+,.0f}")
+    for w in result.warnings:
+        typer.secho(f"warning: {w}", fg="yellow")
+    for path, text in ((json_out, lambda: result.model_dump_json(indent=2)),
+                       (out, lambda: render_html(result))):
+        if path is None:
+            continue
+        try:
+            path.write_text(text(), encoding="utf-8")
+        except OSError as e:
+            raise _fail(f"could not write {path}: {e}") from e
+        typer.echo(f"wrote {path}")
+
+
+def _echo_eval(cur, best) -> None:
     typer.echo(f"  at your size x{cur.k:g}: pass {cur.p_pass.p:.1%} "
                f"[{cur.p_pass.lo:.1%}, {cur.p_pass.hi:.1%}]  "
                f"daily-loss {cur.p_fail_daily_loss.p:.1%}"
@@ -196,18 +323,30 @@ def simulate(
     typer.echo(f"  recommended  x{best.k:g}: pass {best.p_pass.p:.1%} "
                f"[{best.p_pass.lo:.1%}, {best.p_pass.hi:.1%}]  EV {best.ev:+,.0f} "
                f"[{best.ev_lo:+,.0f}, {best.ev_hi:+,.0f}]")
-    for s in result.stress:
-        typer.echo(f"  {s.haircut:.0%} edge haircut: best x{s.recommended_k:g}; "
-                   f"x{best.k:g} -> pass {s.at_base_recommendation.p_pass.p:.1%}, "
-                   f"EV {s.at_base_recommendation.ev:+,.0f}")
-    for w in result.warnings:
-        typer.secho(f"warning: {w}", fg="yellow")
-    if json_out:
-        json_out.write_text(result.model_dump_json(indent=2), encoding="utf-8")
-        typer.echo(f"wrote {json_out}")
-    if out:
-        out.write_text(render_html(result), encoding="utf-8")
-        typer.echo(f"wrote {out}")
+
+
+def _echo_outlook(o) -> None:
+    nxt = "first" if o.payouts_taken_before == 0 else "next"
+    typer.echo(f"  funded outlook at x{o.k:g}: reach {nxt} payout {o.p_next_payout.p:.1%} "
+               f"[{o.p_next_payout.lo:.1%}, {o.p_next_payout.hi:.1%}]  breach before it "
+               f"{o.p_breach_before_payout.p:.1%} [{o.p_breach_before_payout.lo:.1%}, "
+               f"{o.p_breach_before_payout.hi:.1%}]  breach in horizon {o.p_breach.p:.1%}")
+    if o.days_to_next_payout:
+        d = o.days_to_next_payout
+        typer.echo(f"  days to {nxt} payout (when paid): median {d['p50']:g}, 80% between "
+                   f"{d['p10']:g} and {d['p90']:g}; median size {_money(o.next_payout_gross_p50)}"
+                   f" gross")
+    typer.echo(f"  expected in horizon: {o.mean_payouts:.2f} payouts, "
+               f"{o.mean_trader_payouts:,.0f} to you, {o.mean_monthly_fees:,.0f} monthly fees")
+    if o.breach_reasons:
+        typer.echo("  breaches by rule: " + ", ".join(
+            f"{k} {v:.1%}" for k, v in o.breach_reasons.items()))
+    for s in o.safe_sizes:
+        size = "none of the simulated sizes" if s.k is None else f"up to x{s.k:g}" + (
+            f" (~{s.risk_per_trade:,.0f} risk/trade)" if s.risk_per_trade else "") + (
+            " (the largest size simulated; raise --k-max to look further)"
+            if s.at_grid_edge else "")
+        typer.echo(f"  breach-before-payout risk <= {s.max_breach_risk:.0%}: {size}")
 
 
 def _money(v: float | None) -> str:

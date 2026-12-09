@@ -50,7 +50,9 @@ def _lanes(outcome, n_payouts, trader, fee_paths=4):
         days_used=z + 5, consistency_delay_days=z, halted_days=z,
         funded_outcome=np.where(o == 0, 1, -1), funded_fail_rule=z - 1, funded_days_used=z,
         n_payouts=np.array([n_payouts]), gross_payouts=np.array([trader]) / 0.9,
-        trader_payouts=np.array([trader], dtype=float), eval_balances=None)
+        trader_payouts=np.array([trader], dtype=float),
+        first_payout_day=np.where(np.array([n_payouts]) > 0, 1, -1),
+        first_payout_gross=np.array([trader]) / 0.9, stage_balances=None)
 
 
 def test_ev_and_breakeven_formulas():

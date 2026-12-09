@@ -3,6 +3,7 @@
 Net EV at multiplier k, per challenge attempt::
 
     EV(k) = E[net funded payouts | k] - challenge_fee - P(pass | k) * activation_fee
+            - E[monthly subscription fees | k]
 
 where net funded payouts = profit split x gross payouts (+ the challenge fee if the
 firm refunds it with the first payout), and paths that fail the evaluation or
@@ -43,28 +44,50 @@ def wilson(successes: int, n: int, z: float = 1.959963984540054) -> Prob:
                 hi=round(min(1.0, centre + half), 6), n=n)
 
 
-def _net_payouts(res: LaneResults, m: int, fee: float, refund: bool) -> np.ndarray:
+def _net_payouts(res: LaneResults, m: int, fee: float, refund: bool,
+                 refund_amount: float | None = None) -> np.ndarray:
     net = res.trader_payouts[m].astype(float)
     if refund:
-        net = net + fee * (res.n_payouts[m] > 0)
+        amount = fee if refund_amount is None else refund_amount
+        net = net + amount * (res.n_payouts[m] > 0)
     return net
 
 
+def monthly_fees(res: LaneResults, m: int, monthly_fee: float = 0.0,
+                 days_per_month: int = 21) -> np.ndarray:
+    """Subscription paid per lane: ``monthly_fee`` for every full ``days_per_month``
+    trading days the account stays open (evaluation and funded days together). The
+    first month is taken to be in the up-front fee, as Samuel & Co's setup fee is."""
+    if not monthly_fee:
+        return np.zeros(res.outcome.shape[1])
+    alive = res.days_used[m] + res.funded_days_used[m]
+    return monthly_fee * (alive // days_per_month)
+
+
 def lane_ev(res: LaneResults, m: int, *, fee: float, activation_fee: float,
-            refund: bool) -> np.ndarray:
+            refund: bool, monthly_fee: float = 0.0, days_per_month: int = 21,
+            refund_amount: float | None = None) -> np.ndarray:
+    """Per-lane net cash flow. ``refund_amount`` (default: ``fee``) is what the
+    first payout refunds; a resumed funded account charges ``fee = 0`` (already
+    paid) but may still be owed the refund."""
     passed = res.outcome[m] == _PASSED
-    return _net_payouts(res, m, fee, refund) - fee - activation_fee * passed
+    return (_net_payouts(res, m, fee, refund, refund_amount) - fee - activation_fee * passed
+            - monthly_fees(res, m, monthly_fee, days_per_month))
 
 
 def multiplier_stats(res: LaneResults, m: int, *, fee: float, activation_fee: float,
-                     refund: bool) -> MultiplierStats:
+                     refund: bool, monthly_fee: float = 0.0,
+                     days_per_month: int = 21,
+                     refund_amount: float | None = None) -> MultiplierStats:
     out = res.outcome[m]
     n = len(out)
     passed = out == _PASSED
     n_pass = int(passed.sum())
     delayed = passed & (res.consistency_delay_days[m] > 0)
     days = res.days_used[m][passed]
-    ev_l = lane_ev(res, m, fee=fee, activation_fee=activation_fee, refund=refund)
+    ev_l = lane_ev(res, m, fee=fee, activation_fee=activation_fee, refund=refund,
+                   monthly_fee=monthly_fee, days_per_month=days_per_month,
+                   refund_amount=refund_amount)
     ev = float(ev_l.mean())
     se = float(ev_l.std(ddof=1) / np.sqrt(n)) if n > 1 else 0.0
     p_pass = n_pass / n if n else 0.0
@@ -89,7 +112,7 @@ def multiplier_stats(res: LaneResults, m: int, *, fee: float, activation_fee: fl
         p_payout=wilson(int((res.n_payouts[m] > 0).sum()), n),
         p_funded_breach=wilson(int((res.funded_outcome[m] == _BREACH).sum()), n),
         mean_payouts=round(float(res.n_payouts[m].mean()), 4),
-        mean_net_payout=round(float(_net_payouts(res, m, fee, refund).mean()), 2),
+        mean_net_payout=round(float(_net_payouts(res, m, fee, refund, refund_amount).mean()), 2),
         ev=round(ev, 2),
         ev_lo=round(ev - 1.96 * se, 2),
         ev_hi=round(ev + 1.96 * se, 2),

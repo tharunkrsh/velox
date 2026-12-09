@@ -1,0 +1,40 @@
+id: samuel-instant-25k
+name: Samuel & Co Get Funded Instant 25K
+firm: Samuel & Co Trading
+version: "2026-11"
+source_urls:
+  - "https://www.samuelandcotrading.com/get-funded/"
+  - "https://www.samuelandcotrading.com/terms-conditions/get-funded-agreement/"
+  - "https://www.samuelandcotrading.com/wp-content/uploads/2025/11/Instant-Funding-Trader-Agreement.pdf"
+  - "https://www.samuelandcotrading.com/wp-content/uploads/2025/12/Get-Funded-Programme-Info-Pack-Jan-2026-Final.pdf"
+verified_at: 2026-11-30
+needs_verification:
+  - "Payout cadence after the first payout: the Get Funded page says every 30 days; the Get Funded Agreement (Appendix A) and the Jan 2026 info pack say every 14 days; the Instant Funding Trader Agreement says no more than once every 30 days. Modelled as 21 trading days (about 30 calendar days, the conservative reading). Use 10 trading days for the 14-day reading. Check your Welcome Email or dashboard."
+  - "Daily loss: modelled as 3% of the starting balance (the dollar figures on the Get Funded page). The agreement's worked example takes the % of the day's reference level instead; to model that reading, set pct_of: day_start on the daily_loss_limit floor."
+  - "Daily loss reference level is max(prior EOD balance, prior EOD equity) at 17:00 New York time. VELOX uses the start-of-day balance, which matches only when you are flat at 17:00."
+  - "Max loss: the agreement says it trails the closed balance; whether equity (floating P&L) or only the balance is checked against it is not stated. Modelled as an equity check."
+  - "Consistency: whether 'total profit over the life of the account' counts the 3% buffer and withdrawn profit. Modelled as balance - start + all withdrawn payouts."
+  - "Payout cadence is counted in trading days; the firm counts calendar days."
+  - "Inactivity (no trade for 30 consecutive days = breach) and the 3-minute news blackout are not modelled."
+notes:
+  - "Instant funding: no evaluation, funded from day 1, so the pass probability is 100%."
+  - "Setup fee GBP 499 including the first month, then GBP 120 per month while the account is open (excl. VAT). Pass --fee and --monthly-fee in USD."
+  - "Daily loss 3% ($750); max loss 5% ($1,250) trailing the closed balance, locking at the starting balance; it locks at the starting balance permanently once a payout is requested."
+  - "Payout: a 3% profit buffer must be reached and stays in the account; only profit above it is withdrawn. No single day may exceed 25% of the lifetime profit. First payout on demand. 80% profit split."
+  - "Not affiliated with Samuel & Co Trading. Rules modelled from public pages; always confirm on your account."
+initial_balance: 25000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases: []
+funded:
+  name: Instant Funded Account
+  floors:
+    - {type: daily_loss_limit, pct: 0.03}
+    - {type: intraday_trailing_max_loss, pct: 0.05, lock_offset: 0, post_payout_lock_offset: 0}
+  payout:
+    split: 0.80
+    conditions:
+      - {type: profit_buffer, pct: 0.03}
+      - {type: payout_consistency, max_share: 0.25, window: lifetime,
+         denominator: total_profit}
+      - {type: min_days_since_payout, days: 21, first_days: 0}
+  activation_fee: 0

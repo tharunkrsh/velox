@@ -1,5 +1,6 @@
 id: ftmo-1step-bestday
 name: FTMO Challenge 1-Step (legacy Best Day Rule, orders before 2026-10-12)
+firm: FTMO
 version: "2026-11"
 source_urls:
   - https://ftmo.com/en/1-step-challenge/

@@ -1,0 +1,57 @@
+id: the5ers-high-stakes-100k
+name: The5ers High Stakes 100K
+firm: The5ers
+version: "2026-11"
+source_urls:
+  - https://the5ers.com/high-stakes/
+  - https://the5ers.com/challenge-programs-bootcamp-high-stakes-hyper-growth-explained/
+  - https://the5ers.com/faqs/what-is-the-drawdown-rule-for-high-stakes/
+verified_at: 2026-11-30
+needs_verification:
+  - "Daily loss: 5% of the higher of the previous day's closing balance or equity (FAQ, read via a
+    search snippet). Modelled as 5% of the start-of-day balance (pct_of: day_start); the same when
+    you are flat at the rollover."
+  - "Server-time rollover modelled as 17:00 New York (not stated on the program page)."
+  - "Funded payouts: bi-weekly with a $150 minimum (from an explainer article, not the program
+    page). Modelled as one payout per 10 trading days."
+  - "Funded floors assumed identical to the evaluation. The scaling plan (+10% balance per 10%
+    gained, split ladder up to 100%) is not modelled: the split stays at 80%."
+  - "Fee refund: the fee table is hard to read; the explainer says the fee is refunded on the
+    funded (Pro) account. Modelled as refunded with the first payout."
+  - "Inactivity (30 days) is not modelled."
+notes:
+  - "Sizes $2.5K-$100K; amounts are % of the account size, so pass --balance for another size."
+  - "Step 1: 10% target; Step 2: 5% target; each step needs 3 profitable days (closed profit of at
+    least 0.5% of the initial balance)."
+  - "Max loss 10% of the initial balance (static); daily loss 5%. No time limit."
+  - "Not affiliated with The5ers. Rules modelled from public pages; always confirm on your
+    account."
+initial_balance: 100000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases:
+  - name: Step 1
+    floors:
+      - {type: daily_loss_limit, pct: 0.05, pct_of: day_start}
+      - {type: static_max_loss, pct: 0.10}
+    pass_conditions:
+      - {type: profit_target, pct: 0.10}
+      - {type: min_profitable_days, days: 3, threshold: {pct: 0.005}}
+  - name: Step 2
+    floors:
+      - {type: daily_loss_limit, pct: 0.05, pct_of: day_start}
+      - {type: static_max_loss, pct: 0.10}
+    pass_conditions:
+      - {type: profit_target, pct: 0.05}
+      - {type: min_profitable_days, days: 3, threshold: {pct: 0.005}}
+funded:
+  name: Funded (Pro) Account
+  floors:
+    - {type: daily_loss_limit, pct: 0.05, pct_of: day_start}
+    - {type: static_max_loss, pct: 0.10}
+  payout:
+    split: 0.80
+    refund_challenge_fee: true
+    conditions:
+      - {type: min_days_since_payout, days: 10}
+      - {type: amount_limits, min_amount: 150}
+  activation_fee: 0

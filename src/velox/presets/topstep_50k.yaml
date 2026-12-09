@@ -1,5 +1,6 @@
 id: topstep-50k
 name: Topstep 50K Trading Combine
+firm: Topstep
 version: "2026-11"
 source_urls:
   - https://help.topstep.com/en/articles/8284197-trading-combine-parameters
@@ -7,11 +8,15 @@ source_urls:
   - https://help.topstep.com/en/articles/13620045-what-is-the-responsible-trading-program
   - https://help.topstep.com/en/articles/8284215-express-funded-account-parameters
   - https://help.topstep.com/en/articles/8284233-topstep-payout-policy
-verified_at: 2026-11-26
+verified_at: 2026-11-30
 needs_verification:
+  - "XFA Standard path also needs positive net profit since the last payout (first payout exempt);
+    not modelled, so VELOX can pay after a net-losing cycle that still had 5 winning days
+    (slightly optimistic)."
   - "XFA activation fee depends on the plan purchased; modelled as 0. Pass --activation-fee."
   - "XFA modelled on the Standard payout path (5 winning days of $150+, up to 50% of balance,
-    max $5,000). The Consistency path (3 days, best day <= 40%, up to $6,000) is not modelled."
+    max $2,000 per request on the 50K per the Payout Policy cap table, checked 2026-11-30;
+    was $5,000 before). The Consistency path (3 days, best day <= 40%, up to $6,000) is not modelled."
 notes:
   - "Daily Loss Limit ($1,000, optional at checkout) is halt-only: positions are liquidated and the
     account is locked until the 17:00 CT rollover. It never fails the Combine. Remove the
@@ -45,5 +50,5 @@ funded:
     min_winning_days: 5
     winning_day_threshold: 150
     max_share: 0.5
-    max_amount: 5000
+    max_amount: 2000
   activation_fee: 0

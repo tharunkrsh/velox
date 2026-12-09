@@ -63,12 +63,16 @@ class SizingModel(BaseModel):
     unit_step  None = continuous (pure linear scaling); else round to this step
                (1 for whole futures contracts, 0.01 for FX lots)
     max_units  optional per-trade cap (e.g. a firm's max contract limit)
+    unit_caps  optional cap for each trade (same order as the units), e.g. the
+               most units the account's margin allows (velox.domain.leverage);
+               rounded down to unit_step so a capped trade never exceeds it
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     unit_step: float | None = Field(default=None, gt=0)
     max_units: float | None = Field(default=None, gt=0)
+    unit_caps: np.ndarray | None = Field(default=None, exclude=True, repr=False)
 
     def scale_units(self, units: np.ndarray, k: float) -> np.ndarray:
         scaled = np.asarray(units, dtype=float) * k
@@ -77,4 +81,11 @@ class SizingModel(BaseModel):
             scaled = np.floor(scaled / self.unit_step + 0.5 + 1e-9) * self.unit_step
         if self.max_units is not None:
             scaled = np.minimum(scaled, self.max_units)
+        if self.unit_caps is not None:
+            caps = np.asarray(self.unit_caps, dtype=float)
+            if caps.shape != scaled.shape:
+                raise ValueError(f"unit_caps has {caps.size} values for {scaled.size} trades")
+            if self.unit_step is not None:
+                caps = np.floor(caps / self.unit_step + 1e-9) * self.unit_step
+            scaled = np.minimum(scaled, caps)
         return scaled

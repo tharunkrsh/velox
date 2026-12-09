@@ -1,6 +1,8 @@
 /* VELOX tearsheet renderer.
  *
- * renderVelox(root, result) draws a SimulationResult (schema 1.0) into `root`.
+ * renderVelox(root, result) draws a SimulationResult (schema 1.0-1.3) into `root`.
+ * Runs that start funded (result.funded set) get a funded-account outlook instead of
+ * the evaluation pass/fail views.
  * Pure DOM + inline SVG, no dependencies and no network access. The HTML report embeds
  * this file next to the result JSON; the Phase 3 web UI reuses it unchanged.
  * All strings from the payload are inserted with textContent, never innerHTML.
@@ -140,7 +142,8 @@
   }
 
   // ── line chart over the multiplier grid, with CI bands and markers ─────────
-  function kChart({ grid, series, yFmt, yZero, markers }) {
+  function kChart({ grid, series, yFmt, yZero, markers, xFmt = kfmt,
+                    head = (g) => "Size " + kfmt(g.k) }) {
     const xs = grid.map((g) => g.k);
     const all = series.flatMap((sr) => grid.flatMap((g) => [sr.lo ? sr.lo(g) : sr.v(g), sr.hi ? sr.hi(g) : sr.v(g)]));
     let y0 = Math.min(...all), y1 = Math.max(...all);
@@ -150,7 +153,7 @@
     y0 = Math.min(ticks[0], y0); y1 = Math.max(ticks[ticks.length - 1], y1);
     const xTicks = niceTicks(xs[0], xs[xs.length - 1], 7).filter((t) => t >= xs[0] - 1e-9);
     const { svg, X, Y } = frame({ xs, xDomain: [xs[0], xs[xs.length - 1]], yDomain: [y0, y1],
-                                  yFmt, xFmt: kfmt, xTicks, yZero });
+                                  yFmt, xFmt, xTicks, yZero });
     const wrap = el("div", { class: "chart-wrap" });
     for (const sr of series) {
       if (sr.lo) {
@@ -179,7 +182,7 @@
       svg.append(t);
     }
     attachCrosshair(wrap, svg, X, xs, (i) => [
-      el("div", { class: "tip-head", text: "Size " + kfmt(grid[i].k) }),
+      el("div", { class: "tip-head", text: head(grid[i]) }),
       ...series.map((sr) => tipRow(sr.tip(grid[i]), sr.name, sr.color)),
     ]);
     wrap.prepend(svg);
@@ -273,9 +276,99 @@
     return el("div", { class: "table-wrap" }, t);
   }
 
+  // the commonest way paths end badly, as a tile: [[name, share], ...]
+  function mainCause(label, causes, none) {
+    const ranked = causes.filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    if (!ranked.length) return tile(label, "none", none);
+    const [name, share] = ranked[0];
+    const rest = ranked.slice(1).map(([n, v]) => `${n} ${pct(v)}`).join(" · ");
+    const t = tile(label, name, `${pct(share)} of paths` + (rest ? `; then ${rest}` : ""));
+    t.querySelector(".tile-value").classList.add("tile-value-text");
+    return t;
+  }
+
   function tile(label, value, note) {
     return el("div", { class: "tile" }, el("div", { class: "tile-label", text: label }),
       el("div", { class: "tile-value", text: value }), note ? el("div", { class: "tile-note", text: note }) : null);
+  }
+
+  // ── funded-account outlook (runs that start funded) ─────────────────────────
+  const RULE_NAMES = {
+    daily_loss_limit: "Daily loss limit",
+    static_max_loss: "Max loss (static)",
+    eod_trailing_max_loss: "Max loss (end-of-day trailing)",
+    intraday_trailing_max_loss: "Max loss (trailing)",
+  };
+  const ci = (pr) => `${pct(pr.lo)}–${pct(pr.hi)}`;
+
+  function fundedSections(root, r) {
+    const o = r.funded, cfg = r.config, rec = r.recommendation;
+    const nxt = o.payouts_taken_before ? "next" : "first";
+    const safe10 = o.safe_sizes.find((x) => Math.abs(x.max_breach_risk - 0.1) < 1e-9);
+    root.append(el("div", { class: "tiles" },
+      tile(`Reach your ${nxt} payout`, pct(o.p_next_payout.p),
+           `95% CI ${ci(o.p_next_payout)}, within ${cfg.funded_days} trading days at your size`),
+      tile("Breach before that payout", pct(o.p_breach_before_payout.p),
+           `95% CI ${ci(o.p_breach_before_payout)}; any breach in the horizon ${pct(o.p_breach.p)}`),
+      tile(`Expected to you in ${cfg.funded_days} trading days`, money(o.mean_trader_payouts),
+           `${o.mean_payouts.toFixed(2)} payouts on average` +
+           (o.mean_monthly_fees ? `; ${money(o.mean_monthly_fees)} in monthly fees` : "")),
+      tile("Largest size at ≤10% breach risk",
+           safe10 && safe10.k != null ? kfmt(safe10.k) : "none simulated",
+           (safe10 && safe10.risk_per_trade != null
+             ? `≈ ${money(safe10.risk_per_trade)} risk per trade`
+             : "of your historical position size") +
+           (safe10 && safe10.at_grid_edge ? "; top of the range simulated, larger may also qualify" : "")),
+      mainCause("Main breach cause at your size",
+        Object.entries(o.breach_reasons).map(([k, v]) => [RULE_NAMES[k] || k, v]),
+        "no simulated path breached")));
+
+    root.append(card("What this means", null,
+      el("ul", { class: "rationale" }, ...rec.rationale.map((t) => el("li", { text: t })))));
+
+    root.append(card(`Risk of breaching before your ${nxt} payout, by position size`,
+      "Share of simulated paths that breach before taking a payout, and that take one, " +
+      `within ${cfg.funded_days} funded trading days, with 95% Wilson intervals.`,
+      legend([["breach before payout", "--series-2", "line"], ["reach payout", "--series-1", "line"]]),
+      kChart({ grid: o.by_size, yFmt: (v) => pct(v, 0),
+        series: [
+          { name: "breach before payout", color: "--series-2", v: (g) => g.p_breach_before_payout.p,
+            lo: (g) => g.p_breach_before_payout.lo, hi: (g) => g.p_breach_before_payout.hi,
+            tip: (g) => `${pct(g.p_breach_before_payout.p)} (${ci(g.p_breach_before_payout)})` },
+          { name: "reach payout", color: "--series-1", v: (g) => g.p_payout.p,
+            lo: (g) => g.p_payout.lo, hi: (g) => g.p_payout.hi,
+            tip: (g) => `${pct(g.p_payout.p)} (${ci(g.p_payout)})` }],
+        markers: [{ k: rec.k_current, label: "you" }] }),
+      table(["Breach-before-payout risk at most", "Largest size", "Risk per trade"],
+        o.safe_sizes.map((x) => [pct(x.max_breach_risk, 0),
+          x.k == null ? "none simulated" : kfmt(x.k) + (x.at_grid_edge ? " (largest simulated)" : ""),
+          x.risk_per_trade != null ? money(x.risk_per_trade) : "–"])),
+      el("p", { class: "note", text: "A size counts only when the upper end of its 95% interval is " +
+        "within the risk level, so the readout errs towards smaller sizes. It is a probability " +
+        "from your past trades, not a guarantee." })));
+
+    if (o.p_paid_by_day.length) {
+      const d = o.days_to_next_payout;
+      root.append(card(`When your ${nxt} payout arrives`,
+        "Share of simulated paths that have taken it by each funded trading day, at your size." +
+        (d ? ` Among paths that are paid: median ${d.p50} trading days, 80% between ${d.p10} and ` +
+             `${d.p90}; median size ${money(o.next_payout_gross_p50)} gross.`
+           : " No simulated path reached it."),
+        kChart({ grid: o.p_paid_by_day.map((v, i) => ({ k: i + 1, v })), yFmt: (v) => pct(v, 0),
+          xFmt: (x) => String(x), head: (g) => "Trading day " + g.k,
+          series: [{ name: "paid by this day", color: "--series-1", v: (g) => g.v,
+                     tip: (g) => pct(g.v) }] })));
+    }
+
+    const outcomes = [["Still open and intact", o.p_survive], ["Breached", o.p_breach]];
+    if (o.p_retired.p > 0) outcomes.push(["Retired (last allowed payout taken)", o.p_retired]);
+    const reasons = Object.entries(o.breach_reasons);
+    root.append(card("How the horizon ends",
+      `At your size, after ${cfg.funded_days} funded trading days.`,
+      table(["Outcome", "Share", "95% CI"], outcomes.map(([n, pr]) => [n, pct(pr.p), ci(pr)])),
+      reasons.length ? el("h3", { text: "Breaches by rule" }) : null,
+      reasons.length ? table(["Rule", "Share of all paths"],
+        reasons.map(([k, v]) => [RULE_NAMES[k] || k, pct(v)])) : null));
   }
 
   // ── page ────────────────────────────────────────────────────────────────────
@@ -285,31 +378,45 @@
     const byK = new Map(r.grid.map((g) => [g.k, g]));
     const cur = byK.get(rec.k_current), best = byK.get(rec.k);
 
+    const funded = r.funded != null;
+    const startBal = cfg.start ? cfg.start.balance : null;
     root.append(el("header", { class: "head" },
-      el("div", { class: "eyebrow", text: "VELOX challenge simulation" }),
+      el("div", { class: "eyebrow", text: funded ? "VELOX funded-account simulation"
+                                                 : "VELOX challenge simulation" }),
       el("h1", { text: rs.name }),
       el("p", { class: "sub", text:
-        `${money(rs.initial_balance)} account · fee ${money(cfg.challenge_fee)}` +
+        `${money(rs.initial_balance)} account` +
+        (startBal != null ? ` · resumed at ${money(startBal)}` : "") +
+        ` · fee ${money(cfg.challenge_fee)}` +
+        (cfg.monthly_fee ? ` + ${money(cfg.monthly_fee)}/month` : "") +
         (cfg.activation_fee ? ` + activation ${money(cfg.activation_fee)}` : "") +
         ` · ${cfg.n_paths.toLocaleString()} paths per size · ${cfg.resampler} bootstrap · seed ${cfg.seed}` +
         ` · rules verified ${rs.verified_at}` })));
 
-    root.append(el("div", { class: "tiles" },
+    if (funded) fundedSections(root, r);
+    if (!funded) root.append(el("div", { class: "tiles" },
       tile("Pass probability at your size", pct(cur.p_pass.p),
            `95% CI ${pct(cur.p_pass.lo)}–${pct(cur.p_pass.hi)}`),
       tile("Recommended size", kfmt(rec.k),
-           rec.risk_per_trade_recommended != null
+           (rec.risk_per_trade_recommended != null
              ? `≈ ${money(rec.risk_per_trade_recommended)} risk per trade (now ${money(rec.risk_per_trade_current)})`
-             : `of your historical position size`),
+             : `of your historical position size`) +
+           (rec.k >= Math.max(...r.grid.map((g) => g.k))
+             ? "; top of the range simulated, larger may be better"
+             : "")),
       tile("Expected value per attempt", money(best.ev, true),
            `at ${kfmt(rec.k)}; ${money(cur.ev, true)} at your size`),
       tile("Break-even funded payout", money(cur.breakeven_funded_payout),
-           "needed on average to recoup fees at your size")));
+           "needed on average to recoup fees at your size"),
+      mainCause("Main way attempts fail at your size",
+        [["Max loss", cur.p_fail_max_loss.p], ["Daily loss", cur.p_fail_daily_loss.p],
+         [`Out of time (${cfg.max_eval_days} days)`, cur.p_timeout.p]],
+        "no simulated attempt failed")));
 
-    root.append(card("Why this size", null,
+    if (!funded) root.append(card("Why this size", null,
       el("ul", { class: "rationale" }, ...rec.rationale.map((t) => el("li", { text: t })))));
 
-    root.append(card("Pass probability by position size",
+    if (!funded) root.append(card("Pass probability by position size",
       "Share of simulated attempts that pass every evaluation phase, with 95% Wilson intervals.",
       kChart({ grid: r.grid, yFmt: (v) => pct(v, 0),
         series: [{ name: "pass probability", color: "--series-1", v: (g) => g.p_pass.p,
@@ -317,8 +424,9 @@
                    tip: (g) => `${pct(g.p_pass.p)} (${pct(g.p_pass.lo)}–${pct(g.p_pass.hi)})` }],
         markers: [{ k: rec.k_current, label: "you" }, ...(rec.k !== rec.k_current ? [{ k: rec.k, label: "best EV" }] : [])] })));
 
-    root.append(card("Expected value per attempt by position size",
-      "Simulated funded payouts (after split) minus challenge and activation fees, with 95% intervals.",
+    root.append(card(funded ? "Expected value by position size" : "Expected value per attempt by position size",
+      "Simulated funded payouts (after split) minus challenge, activation and monthly fees, with 95% " +
+      "intervals. Profit left in the account at the end of the horizon is not counted.",
       kChart({ grid: r.grid, yFmt: compact, yZero: true,
         series: [{ name: "expected value", color: "--series-1", v: (g) => g.ev,
                    lo: (g) => g.ev_lo, hi: (g) => g.ev_hi,
@@ -327,20 +435,25 @@
 
     // fans share one y-domain so current vs recommended compare honestly
     const allQ = r.fans.flatMap((f) => [...f.quantiles.p5, ...f.quantiles.p95, ...f.samples.flat()]);
-    const target = rs.phase_targets.length ? rs.initial_balance + rs.phase_targets[0] : null;
+    const target = !funded && rs.phase_targets.length ? rs.initial_balance + rs.phase_targets[0] : null;
+    const fanStart = startBal != null ? startBal
+      : (funded && rs.funded_start_balance != null ? rs.funded_start_balance : rs.initial_balance);
     const yd = [Math.min(...allQ), Math.max(...allQ)];
     const fanGrid = el("div", { class: "fans" }, ...r.fans.map((f) =>
       el("div", {}, el("h3", { text: `${f.label} (${kfmt(f.k)})` }),
-        fanChart(f, rs.initial_balance, target, yd))));
-    root.append(card("Evaluation account balance",
-      "Median, 25–75% and 5–95% bands of the evaluation balance by trading day, with sample paths. " +
-      "Balances reset when a phase is passed; paths that end stay at their final balance.",
+        fanChart(f, fanStart, target, yd))));
+    root.append(card(funded ? "Funded account balance" : "Evaluation account balance",
+      funded
+        ? "Median, 25–75% and 5–95% bands of the funded balance by trading day, with sample paths. " +
+          "Payouts lower the balance; breached paths stay at their final balance."
+        : "Median, 25–75% and 5–95% bands of the evaluation balance by trading day, with sample paths. " +
+          "Balances reset when a phase is passed; paths that end stay at their final balance.",
       legend([["median", "--series-1", "line"], ["25–75%", "--fan-inner", "band"], ["5–95%", "--fan-outer", "band"]]),
       fanGrid));
 
     const rows = [["your size " + kfmt(cur.k), cur]];
     if (best.k !== cur.k) rows.push(["recommended " + kfmt(best.k), best]);
-    root.append(card("How attempts end",
+    if (!funded) root.append(card("How attempts end",
       `Share of simulated attempts by outcome. "Still running" = neither passed nor failed within ${cfg.max_eval_days} trading days.`,
       legend(OUTCOME_PARTS.map(([n, c]) => [n, c, "band"])), outcomeBars(rows),
       el("p", { class: "note", text:
@@ -364,13 +477,27 @@
       kChart({ grid: stressGrid, yFmt: compact, yZero: true,
         series: stressSeries.map((sr, i) => ({ name: sr.name, color: sr.color, v: (o) => o["s" + i],
           tip: (o) => money(o["s" + i], true), endLabel: i === 0 ? null : pct(r.stress[i - 1].haircut, 0) })) }),
-      table(["Edge haircut", "Best size", `Pass at ${kfmt(rec.k)}`, `EV at ${kfmt(rec.k)}`,
+      funded
+        ? table(["Edge haircut", "Best size", `EV at ${kfmt(rec.k)}`, `EV at ${kfmt(rec.k_current)}`],
+            r.stress.map((sc) => [pct(sc.haircut, 0), kfmt(sc.recommended_k),
+              money(sc.at_base_recommendation.ev, true), money(sc.at_current.ev, true)]))
+        : table(["Edge haircut", "Best size", `Pass at ${kfmt(rec.k)}`, `EV at ${kfmt(rec.k)}`,
              `Pass at ${kfmt(rec.k_current)}`, `EV at ${kfmt(rec.k_current)}`],
         r.stress.map((sc) => [pct(sc.haircut, 0), kfmt(sc.recommended_k),
           pct(sc.at_base_recommendation.p_pass.p), money(sc.at_base_recommendation.ev, true),
           pct(sc.at_current.p_pass.p), money(sc.at_current.ev, true)]))));
 
-    root.append(card("Every size, in full",
+    if (funded) {
+      const risk = new Map(r.funded.by_size.map((x) => [x.k, x]));
+      root.append(card("Every size, in full",
+        `Probabilities are over all simulated paths within ${cfg.funded_days} funded trading days.`,
+        table(["Size", "Reach payout", "Breach before payout", "Any breach", "Payouts", "Net payouts", "EV"],
+          r.grid.map((g) => [kfmt(g.k), `${pct(g.p_payout.p)} (${ci(g.p_payout)})`,
+            `${pct(risk.get(g.k).p_breach_before_payout.p)} (${ci(risk.get(g.k).p_breach_before_payout)})`,
+            pct(g.p_funded_breach.p), g.mean_payouts.toFixed(2), money(g.mean_net_payout),
+            money(g.ev, true)]),
+          (i) => r.grid[i].k === rec.k || r.grid[i].k === rec.k_current)));
+    } else root.append(card("Every size, in full",
       "All probabilities are over all simulated attempts. Break-even payout = fee ÷ pass probability + activation fee.",
       table(["Size", "Pass", "Pass 95% CI", "Daily loss", "Max loss", "Still running", "Delayed",
              "Median days", "Any payout", "Funded breach", "Net payouts", "EV", "Break-even payout"],

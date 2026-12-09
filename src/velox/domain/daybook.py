@@ -44,9 +44,10 @@ class DayBook:
     def haircut(self, h: float) -> DayBook:
         """Stress test: remove a fraction ``h`` of the average edge from every trade.
 
-        Each trade loses ``h * mean_trade_pnl`` (scaled by its own size), so the mean
-        trade P&L at 1.0x becomes ``(1 - h) * mean``. Adverse excursion is kept at
-        least as deep as the new realised loss.
+        At 1.0x every trade loses the same ``h * mean_trade_pnl`` whatever its size, so
+        the mean trade P&L becomes ``(1 - h) * mean``; at multiplier k a trade's cut
+        scales with its simulated units (``units_k / units``). A negative mean edge is
+        left alone. Adverse excursion is kept at least as deep as the new realised loss.
         """
         if not 0 <= h <= 1:
             raise ValueError("haircut must be in [0, 1]")

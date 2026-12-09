@@ -1,0 +1,51 @@
+id: e8-signature-50k
+name: E8 Markets Signature 50K (futures)
+firm: E8 Markets
+version: "2026-11"
+source_urls:
+  - https://intercom.help/e8/en/articles/11755943-e8-signature
+verified_at: 2026-11-30
+needs_verification:
+  - "Trading-day rollover: the page says positions close by 23:00 server time and the daily pause
+    resets at midnight, without naming the timezone. Modelled as 17:00 New York."
+  - "Payout caps per request are in a linked article that was not read; no cap is modelled
+    (optimistic)."
+  - "The 35% Best Day rule is listed under payout criteria; modelled as best day <= 35% of net
+    profit since the last payout ('only profit from the current cycle is eligible')."
+  - "Performance account assumed to start at the account size with the same EOD drawdown."
+  - "The rule 'place and close at least one trade every 7 days' (inactivity) is not modelled."
+notes:
+  - "Challenge: 6% target ($3,000); EOD dynamic drawdown $2,000 trailing the highest end-of-day
+    balance, locking permanently at the initial balance; no daily loss limit; no minimum days."
+  - "Performance: 2% daily pause ($1,000 on the day's starting balance, not a breach); 80% split;
+    minimum payout $100 (net); 5 profitable days (closed P&L >= 0.3%, $150) between payouts, not
+    needed for the first; a buffer equal to the drawdown ($2,000) stays in the account; the account
+    is deactivated after 4 payouts."
+  - "Not affiliated with E8 Markets. Rules modelled from public pages; always confirm on your
+    account."
+initial_balance: 50000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases:
+  - name: SimFi Challenge
+    floors:
+      - {type: eod_trailing_max_loss, amount: 2000, lock_offset: 0}
+    pass_conditions:
+      - {type: profit_target, pct: 0.06}
+funded:
+  name: Performance Account
+  floors:
+    - {type: daily_loss_limit, amount: 1000, effect: halt_day}
+    - {type: eod_trailing_max_loss, amount: 2000, lock_offset: 0}
+  payout:
+    split: 0.80
+    max_payouts: 4
+    # the floor is locked at the initial balance once the buffer is reached, so a payout
+    # does not restart the trailing peak
+    reset_peaks_on_payout: false
+    conditions:
+      - {type: min_winning_days, days: 5, first_days: 0, threshold_pct: 0.003}
+      - {type: payout_consistency, max_share: 0.35, window: since_payout,
+         denominator: total_profit}
+      - {type: profit_buffer, amount: 2000}
+      - {type: amount_limits, min_amount: 125}
+  activation_fee: 0

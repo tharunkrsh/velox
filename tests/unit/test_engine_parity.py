@@ -54,6 +54,11 @@ def _random_ruleset(rng: np.random.Generator) -> RulesetSpec:
             conds.append({"type": "best_day_consistency", "max_share": float(rng.choice([.4, .5])),
                           "denominator": str(rng.choice(["total_profit", "positive_days_profit"])),
                           "strict": bool(rng.random() < 0.3)})
+        if rng.random() < 0.4:
+            thr = ({"amount": float(rng.choice([50, 150]))} if rng.random() < 0.5
+                   else {"pct": float(rng.choice([0.005, 0.01]))})
+            conds.append({"type": "min_profitable_days", "days": int(rng.integers(1, 4)),
+                          "threshold": thr})
         return {"name": f"P{i}", "floors": [floor() for _ in range(int(rng.integers(1, 4)))],
                 "pass_conditions": conds, "stop_on_target": bool(rng.random() < 0.7)}
 
@@ -95,7 +100,7 @@ def _check(spec, book, multipliers, sizing, n_paths, max_eval_days, funded_days,
             got = res.lane(m, p)
             want = {k2: getattr(ref, k2) for k2 in got}
             assert got == pytest.approx(want), f"k={k} path={p}"
-            row = res.eval_balances[m, p]
+            row = res.stage_balances[m, p]
             n_rec = len(ref.eod_balances)
             np.testing.assert_allclose(row[:n_rec], ref.eod_balances, err_msg=f"k={k} p={p}")
             assert np.isnan(row[n_rec:]).all()
@@ -239,3 +244,77 @@ def test_parity_presets_from_funded_start(preset):
                              payouts_taken=1, days_since_payout=3, wins_since_payout=2)
     _check_funded(spec, book, np.array([0.5, 1.0, 2.0]), state, n_paths=40, funded_days=20,
                   payout_cap=None, seed=3)
+
+
+def _random_payout_conditions(rng: np.random.Generator) -> list[dict]:
+    conds: list[dict] = []
+    if rng.random() < 0.6:
+        conds.append({"type": "profit_buffer", "amount": float(rng.choice([100, 300]))})
+    if rng.random() < 0.6:
+        conds.append({"type": "payout_consistency", "max_share": float(rng.choice([.25, .5])),
+                      "window": str(rng.choice(["lifetime", "since_payout"])),
+                      "denominator": str(rng.choice(["total_profit", "positive_days_profit"])),
+                      "strict": bool(rng.random() < 0.4)})
+    if rng.random() < 0.6:
+        conds.append({"type": "min_days_since_payout", "days": int(rng.integers(1, 5)),
+                      "first_days": int(rng.integers(0, 2)) if rng.random() < .5 else None})
+    if rng.random() < 0.5:
+        conds.append({"type": "amount_limits", "max_amount_schedule": [300.0, 600.0],
+                      "min_amount_pct": float(rng.choice([0.01, 0.03])) if rng.random() < .5
+                      else None})
+    if rng.random() < 0.5:
+        conds.append({"type": "min_winning_days", "days": int(rng.integers(1, 4)),
+                      "first_days": int(rng.integers(0, 2)) if rng.random() < .5 else None,
+                      "threshold_pct": 0.01})
+    return conds
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_parity_payout_conditions_and_instant_funding(seed):
+    """New payout conditions, phase time limits, max_payouts and instant funding
+    (no phases) through both engines."""
+    rng = np.random.default_rng(5000 + seed)
+    doc = _random_ruleset(rng).model_dump(mode="json")
+    doc["funded"]["payout"]["conditions"] = _random_payout_conditions(rng)
+    doc["funded"]["payout"]["max_payouts"] = 2 if seed % 2 else None
+    if seed % 3 == 0:
+        doc["phases"] = []
+    else:
+        for ph in doc["phases"]:
+            ph["max_trading_days"] = int(rng.integers(3, 12))
+    spec = RulesetSpec.model_validate(doc)
+    book = _book(rng, scale=150.0)
+    lanes, _ = _check(spec, book, np.array([0.5, 1.0, 1.75]), SizingModel(), n_paths=50,
+                      max_eval_days=25, funded_days=20, payout_cap=None, seed=seed)
+    assert lanes == 150
+
+
+def test_parity_min_profitable_days_is_not_vacuous():
+    """min_profitable_days through both engines, with lanes whose pass it delays."""
+    doc = {
+        "id": "pd", "name": "pd", "version": "t", "source_urls": [], "verified_at": "2026-01-01",
+        "initial_balance": 10000.0, "calendar": {"timezone": "UTC"},
+        "phases": [{"name": f"P{i}", "floors": [{"type": "static_max_loss", "amount": 1500},
+                                                 {"type": "daily_loss_limit", "pct": 0.05,
+                                                  "pct_of": "day_start"}],
+                    "pass_conditions": [
+                        {"type": "profit_target", "amount": 600},
+                        {"type": "min_profitable_days", "days": 3,
+                         "threshold": {"pct": 0.015}}]} for i in range(2)],
+        "funded": {"name": "F", "floors": [{"type": "static_max_loss", "amount": 1500}],
+                   "payout": {"split": 0.8, "conditions": [
+                       {"type": "min_winning_days", "days": 2, "first_days": 0,
+                        "threshold_pct": 0.01},
+                       {"type": "payout_consistency", "max_share": 0.5,
+                        "window": "since_payout", "strict": True},
+                       {"type": "amount_limits", "min_amount_pct": 0.02}]}},
+    }
+    spec = RulesetSpec.model_validate(doc)
+    rng = np.random.default_rng(42)
+    book = _book(rng, scale=100.0)
+    lanes, res = _check(spec, book, np.array([0.75, 1.5]), SizingModel(), n_paths=60,
+                        max_eval_days=30, funded_days=20, payout_cap=None, seed=9)
+    rows = [res.lane(m, p) for m in range(2) for p in range(60)]
+    assert any(r["consistency_delay_days"] > 0 for r in rows)  # passes held back
+    assert any(r["outcome"] == "passed" for r in rows)
+    assert any(r["n_payouts"] > 0 for r in rows)

@@ -1,5 +1,6 @@
 id: ftmo-2step
 name: FTMO Challenge 2-Step (FTMO Challenge + Verification)
+firm: FTMO
 version: "2026-11"
 source_urls:
   - https://ftmo.com/en/trading-objectives/

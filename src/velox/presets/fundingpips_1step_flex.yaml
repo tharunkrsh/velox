@@ -1,0 +1,43 @@
+id: fundingpips-1step-flex
+name: FundingPips 1-Step Flex 100K (3% daily, 80% bi-weekly)
+firm: FundingPips
+version: "2026-11"
+source_urls:
+  - https://help.fundingpips.com/en/articles/34501697434385
+verified_at: 2026-11-30
+needs_verification:
+  - "Daily loss is 2% or 3% depending on the configuration bought; this preset uses 3%. Set
+    pct: 0.02 on both daily_loss_limit floors for the 2% configuration."
+  - "Daily loss baseline is the higher of the day's opening balance and opening equity; VELOX uses
+    the start-of-day balance (identical when you are flat at the rollover)."
+  - "Reward cycle ('80% split every 14 calendar days once the 1% minimum is cleared') is
+    modelled as 10 trading days."
+  - "Master Account floors assumed identical to the evaluation."
+  - "Inactivity (30 days), news-window profit deduction and the striking system are not modelled."
+notes:
+  - "Sizes $5K-$100K; amounts are % of the account size, so pass --balance for another size."
+  - "One phase: 12% target, no minimum trading days, no time limit."
+  - "Max loss 12% static from the account size; daily loss 3% of the day's baseline."
+  - "80% bi-weekly reward, minimum reward 1% of the account size (gross)."
+  - "Not affiliated with FundingPips. Rules modelled from public pages; always confirm on your
+    account."
+initial_balance: 100000
+calendar: {timezone: America/New_York, rollover: "17:00"}
+phases:
+  - name: Evaluation
+    floors:
+      - {type: daily_loss_limit, pct: 0.03, pct_of: day_start}
+      - {type: static_max_loss, pct: 0.12}
+    pass_conditions:
+      - {type: profit_target, pct: 0.12}
+funded:
+  name: Master Account (bi-weekly 80%)
+  floors:
+    - {type: daily_loss_limit, pct: 0.03, pct_of: day_start}
+    - {type: static_max_loss, pct: 0.12}
+  payout:
+    split: 0.80
+    conditions:
+      - {type: min_days_since_payout, days: 10}
+      - {type: amount_limits, min_amount_pct: 0.01}
+  activation_fee: 0

@@ -1,0 +1,53 @@
+id: topstep-150k
+name: Topstep 150K Trading Combine
+firm: Topstep
+version: "2026-11"
+source_urls:
+  - https://help.topstep.com/en/articles/8284197-trading-combine-parameters
+  - https://help.topstep.com/en/articles/8284208-what-is-the-consistency-target
+  - https://help.topstep.com/en/articles/8284215-express-funded-account-parameters
+  - https://help.topstep.com/en/articles/8284233-topstep-payout-policy
+verified_at: 2026-11-30
+needs_verification:
+  - "XFA Daily Loss Limit per size is not listed on the XFA page; modelled as the Combine's
+    optional DLL ($3,000, halt only). Remove it in a custom preset if your XFA has none."
+  - "XFA Standard path also needs positive net profit since the last payout (first payout exempt);
+    not modelled, so VELOX can pay after a net-losing cycle that still had 5 winning days
+    (slightly optimistic)."
+  - "XFA activation fee depends on the plan purchased; modelled as 0. Pass --activation-fee."
+  - "XFA modelled on the Standard payout path (5 winning days of $150+, up to 50% of balance,
+    max $5,000 per request on the 150K per the Payout Policy cap table). The Consistency path is
+    not modelled."
+notes:
+  - "Combine: profit target $9,000, Maximum Loss Limit $4,500 end-of-day trailing (locks at the
+    starting balance), optional Daily Loss Limit $3,000 (halt only), 2 minimum trading days."
+  - "Consistency target: best day <= 55% of total profit (required profit = max(target,
+    best_day / 0.55)). Delays the pass, never fails it."
+  - "XFA: starts at $0 balance, $4,500 EOD trailing MLL locking at $0, MLL fixed at $0 after the
+    first payout, 90% profit split."
+  - "Trading day = 17:00 CT rollover (Topstep's session ends 16:00 CT)."
+  - "Not affiliated with Topstep. Rules modelled from public pages; always confirm on your account."
+initial_balance: 150000
+calendar: {timezone: America/Chicago, rollover: "17:00"}
+phases:
+  - name: Trading Combine
+    floors:
+      - {type: daily_loss_limit, amount: 3000, effect: halt_day}
+      - {type: eod_trailing_max_loss, amount: 4500, lock_offset: 0}
+    pass_conditions:
+      - {type: profit_target, amount: 9000}
+      - {type: min_trading_days, days: 2}
+      - {type: best_day_consistency, max_share: 0.55, denominator: total_profit}
+funded:
+  name: Express Funded Account (Standard path)
+  initial_balance: 0
+  floors:
+    - {type: daily_loss_limit, amount: 3000, effect: halt_day}
+    - {type: eod_trailing_max_loss, amount: 4500, lock_offset: 0, post_payout_lock_offset: 0}
+  payout:
+    split: 0.90
+    min_winning_days: 5
+    winning_day_threshold: 150
+    max_share: 0.5
+    max_amount: 5000
+  activation_fee: 0
