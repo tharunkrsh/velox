@@ -295,7 +295,7 @@ def test_samuel_funded_account_run(ui):
                  "Main breach cause at your size", "When your first payout arrives"):
         assert want in root
     assert "Pass probability by position size" not in root
-    assert "resumed at $102,000" in root and "$150/month" in root
+    assert "Starting balance$102,000" in root and "$150 a month" in root
     ui.shot("ui_funded_light.png")
     assert ui.unexpected_problems() == []
 
