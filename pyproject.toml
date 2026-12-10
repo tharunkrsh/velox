@@ -7,6 +7,8 @@ name = "velox"
 version = "0.2.0.dev0"
 description = "Prop-firm challenge survival and position-sizing simulator"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.165.0",

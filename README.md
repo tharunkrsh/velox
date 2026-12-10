@@ -12,6 +12,7 @@ which size gives you the best deal.
 ![Tests](https://img.shields.io/badge/tests-687%20passing-1d7a57)
 ![Firm presets](https://img.shields.io/badge/firm%20presets-28-56616d)
 ![Runs offline](https://img.shields.io/badge/runs-100%25%20offline-17212b)
+![License: MIT](https://img.shields.io/badge/license-MIT-2667c9)
 
 [Quickstart](#quickstart) · [What you get](#what-you-get) · [How it works](#how-it-works) ·
 [Supported firms](#supported-firms) · [Reference](docs/reference.md)
@@ -189,3 +190,7 @@ uv run ruff check .
 The UI tests drive the web app in headless Chromium (`uv run playwright install chromium` once).
 Architecture decisions live in [docs/adr](docs/adr), and the domain vocabulary in
 [GLOSSARY.md](GLOSSARY.md).
+
+## License
+
+[MIT](LICENSE). Use it, change it, ship it; keep the copyright notice.
