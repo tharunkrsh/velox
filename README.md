@@ -1,280 +1,191 @@
+<div align="center">
+
 # VELOX
 
-**Prop-firm challenge survival and position-sizing simulator.**
+**Know your odds before the prop firm does.**
 
-Prop-firm evaluations (FTMO, Topstep, ...) are usually failed on position size, not on edge:
-a normal losing streak at the wrong size breaches a daily-loss or trailing-drawdown rule.
-VELOX takes your own trade log and answers three questions:
+VELOX replays your own trade log through a prop firm's exact rules, 10,000 times, at every
+position size, and tells you how likely you are to pass, get paid or blow the account, and
+which size gives you the best deal.
 
-1. At my current size, what is my probability of passing, and how do I most likely fail?
-2. What size multiplier maximises expected value (funded payouts minus challenge fees)?
-3. What does that look like? (a shareable, offline HTML tearsheet)
+![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-2667c9)
+![Tests](https://img.shields.io/badge/tests-687%20passing-1d7a57)
+![Firm presets](https://img.shields.io/badge/firm%20presets-28-56616d)
+![Runs offline](https://img.shields.io/badge/runs-100%25%20offline-17212b)
 
-> Status: **Phase 3 of 3**. Ingestion, rule engine, presets, `replay`, Monte Carlo, the
-> sizing optimizer, the HTML/JSON report and the local web simulator (`velox serve`) all work.
+[Quickstart](#quickstart) · [What you get](#what-you-get) · [How it works](#how-it-works) ·
+[Supported firms](#supported-firms) · [Reference](docs/reference.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/report-eval-dark.png">
+  <img alt="A VELOX report: 100 simulated attempts at the Topstep 50K Combine, 79 pass and 21 break the max loss limit" src="docs/images/report-eval-light.png" width="860">
+</picture>
+
+</div>
+
+## Why
+
+Most prop-firm accounts are not lost to a bad strategy. They are lost to **position size**: an
+ordinary losing streak, at slightly too large a size, hits a daily-loss or trailing-drawdown rule
+before the edge has time to show up. Fee calculators and win-rate spreadsheets can't see this,
+because it depends on *your* streaks, *your* worst days and the firm's exact rule wording.
+
+VELOX answers three questions from the trades you have actually taken:
+
+1. **At my current size, what are my odds?** Pass the challenge, or, on a funded account, reach
+   the next payout before a breach.
+2. **What size should I trade?** The size with the best expected value after fees, and the
+   largest size that keeps breach risk under 5%, 10% or 20%.
+3. **Why?** A one-file report that explains every number in plain language, which you can send
+   to whoever you trade with.
 
 ## Quickstart
 
+Needs Python 3.13+ and [uv](https://docs.astral.sh/uv/).
+
 ```bash
+git clone https://github.com/tharunkrsh/velox && cd velox
 uv sync
-uv run velox presets
-uv run velox inspect  tests/fixtures/futures_journal.csv -p topstep-50k --tz America/Chicago
-uv run velox replay   tests/fixtures/futures_journal.csv -p topstep-50k --tz America/Chicago
-uv run velox simulate tests/fixtures/futures_journal.csv -p topstep-50k --tz America/Chicago \
-    --fee 49 --out out/report.html --json out/result.json
-uv run velox serve        # web simulator on http://127.0.0.1:8765/
+
+# open the web app at http://127.0.0.1:8765
+uv run velox serve
 ```
 
-## Web simulator and HTTP API
-
-`velox serve` starts a local web UI and the HTTP API behind it (OpenAPI docs at `/api/docs`).
-Upload a log, pick a preset, enter the fee, and the page shows a data-quality preview, then the
-full report, drawn by the same `renderer.js` and `tearsheet.css` as the offline tearsheet.
-Results download as HTML or JSON.
-
-The API is stateless. Each request carries the log, preset and settings, uploads are parsed in
-memory and never written to disk, and nothing is kept between requests.
-`POST /api/simulate` returns the same bytes as `velox simulate --json` for the same inputs.
-
-| endpoint | input | output |
-|---|---|---|
-| `GET /api/meta` | | presets, formats, request defaults, limits |
-| `POST /api/inspect` | multipart `file`, `preset` (or `preset_file` YAML), `format`, `tz`, `commission_per_unit`, `balance` | data-quality summary |
-| `POST /api/simulate` | the same fields + `request` (a `SimulationRequest` as JSON) | `SimulationResult` |
-| `POST /api/report` | `SimulationResult` JSON | HTML tearsheet (attachment) |
-
-Requests may name bundled presets only. A custom firm is sent as a YAML upload, never as a
-server path. `ApiLimits` caps:
-
-- upload size (10 MB)
-- paths per size (50,000)
-- grid size (121 multipliers)
-- edge haircuts (4)
-- simulated horizon (500 days)
-- concurrent simulations (2; extra requests get `429`)
-
-There is no authentication. If you bind anything other than localhost, `serve` prints a
-warning. For a hosted deployment, run `uvicorn --factory velox.app.api:create_app` behind a
-proxy that enforces auth and request size.
-
-On OneDrive/Dropbox folders, keep the virtualenv outside the synced folder
-(`UV_PROJECT_ENVIRONMENT=<path outside the sync folder>`). Sync clients lock files in `.venv`.
-
-## How a simulation works
-
-1. **Ingest:** the log is normalised to UTC trades.
-2. **Group into days:** trades are grouped into the firm's trading days. FTMO resets at midnight
-   Prague time; Topstep rolls over at 17:00 Chicago time.
-3. **Resample:** each path replays whole historical trading days. The default is a stationary
-   block bootstrap (`--block-len` days on average), which keeps losing streaks together.
-   `--resampler regime` uses an HMM fitted to your daily P&L (needs >= 60 days and
-   `velox[regime]`).
-4. **Size grid:** every multiplier on the grid (`--k-min/--k-max/--k-step`, default 0.25-2.0 in
-   steps of 0.05) replays the *same* paths (common random numbers). Trade units are rescaled per
-   trade (`--unit-step`, `--max-units` for whole contracts and caps), then each path runs
-   through the evaluation phases (capped at `--max-eval-days`) and, if it passes, the funded
-   stage for `--funded-days` (default 60). The funded stage uses the firm's funded drawdown
-   rules and payout policy.
-5. **Economics:**
-   `EV(k) = E[net funded payouts] - challenge fee - P(pass) x activation fee`.
-   - Net payouts are the profit split times gross payouts, plus the fee refund where the firm
-     refunds it.
-   - Paths that fail are worth 0.
-   - Payouts already taken before a funded breach are kept.
-   - Profit left unwithdrawn at the horizon is not counted.
-
-   `breakeven funded payout = fee / P(pass) + activation fee` is reported at every size as a
-   model-free check.
-6. **Uncertainty:**
-   - every probability carries a 95% Wilson interval and EV a 95% normal interval;
-   - 25% and 50% edge-haircut stress tests re-run the same paths with that share of your
-     average edge removed.
-
-Everything lands in one Pydantic `SimulationResult` (schema 1.0). `--json` writes it; the HTML
-tearsheet is rendered from it by `report/assets/renderer.js`. Same inputs and seed produce
-byte-identical JSON.
-
-The step-shaped curves are real, not noise. A finite history has a few worst days. Once the
-size multiplier pushes one of them past a daily-loss limit, every path containing that day
-fails, so pass probability drops in steps. Small samples exaggerate this: see the data-quality
-warnings.
-
-### Trade log formats
-
-| `--format` | file | notes |
-|---|---|---|
-| `generic` (default) | CSV with `open_time, close_time, pnl` [+ `symbol, units, risk, mae`] | `pnl` net of costs; `risk`/`mae` positive amounts |
-| `mt5` | MT5 *Positions* history export | UTF-16/tab (desktop) or UTF-8/comma; commission + swap added; totals row dropped |
-| `tradovate` | Tradovate *Performance* report | partial fills merged; P&L is gross, so use `--commission-per-unit` |
-
-Naive timestamps need `--tz`, because broker server time is rarely UTC.
-
-### Intra-trade (floating) loss model: read this
-
-Firms check equity *while trades are open*, but most logs only record realised P&L.
-`--intratrade` chooses the assumption:
-
-| model | assumption | bias |
-|---|---|---|
-| `realized` | equity dips only to the realised loss | optimistic |
-| `mae` | equity dips to the recorded MAE | best available |
-| `stop_bound` | every trade dips to its full planned risk | pessimistic |
-| `auto` (default) | `mae` if present, else `realized` | - |
-
-## Rule presets
-
-The presets in `src/velox/presets/*.yaml` are versioned data. Each one records `source_urls`,
-`verified_at` and the `needs_verification` items it still has open, and covers the evaluation
-phases plus the funded stage. Each preset names its `firm`; `velox presets`, the API
-(`/api/meta`) and the web UI list presets grouped by firm. Bundled presets:
-
-- **Samuel & Co Trading** (see the section below):
-  `samuel-instant-{5k,10k,25k,50k,100k}`, `samuel-qualified-{25k,50k,100k}`,
-  `samuel-advanced-{250k,400k}`
-- **FTMO:** `ftmo-2step`, `ftmo-1step` (Consistency rule), `ftmo-1step-bestday` (legacy Best Day rule)
-- **Topstep:** `topstep-{50k,100k,150k}` (Combine + Express Funded Account, Standard payout path)
-- **Apex Trader Funding:** `apex-eod-50k` (EOD evaluation + Performance Account: safety net,
-  50% consistency, payout cap ladder, 6 payouts)
-- **E8 Markets:** `e8-signature-50k` (futures)
-- **FundingPips:** `fundingpips-2step-flex` (80%), `fundingpips-2step-flex-95` (95%, profitable
-  days), `fundingpips-1step-flex`
-- **FundedNext:** `fundednext-stellar-2step`, `fundednext-stellar-1step`
-- **The5ers:** `the5ers-high-stakes-100k`
-- **Alpha Capital Group:** `alpha-pro-6`, `alpha-pro-8`, `alpha-pro-10`, `alpha-swing`
-
-The CFD presets are % based: pass `--balance` for another account size. Every preset lists what
-it could not confirm under `needs_verification`; read it before trusting a number.
-
-A custom firm is just another YAML file (`--preset path/to/firm.yaml`).
-
-Supported rule types:
-
-- **Floors:** static max loss (optional post-payout lock), EOD trailing max loss and intraday
-  trailing max loss (each with a lock level and an optional post-payout lock), and daily loss
-  limit (fail or halt-for-day; a `pct` limit is of the account size, or of the day's starting
-  balance with `pct_of: day_start`).
-- **Pass conditions:** profit target, minimum trading days, minimum profitable days
-  (`min_profitable_days`: days whose net P&L reaches a threshold amount or % of the account),
-  best-day consistency (total-profit or positive-days denominator). A phase can also have its own
-  `max_trading_days` limit.
-- **Instant funding:** `phases: []` with a funded stage; the account is funded from day 1.
-- **Funded stage:** profit split, `max_payouts`, fee refund, activation fee, and a list of payout
-  `conditions`: `min_days_since_payout` (with a separate wait before the first payout:
-  `first_days: 0` means on demand), `min_winning_days` (also with `first_days`),
-  `profit_buffer`, `payout_consistency` (lifetime or since the last payout; `strict: true` for
-  "50% or more" wording) and `amount_limits` (share of profit, max amount, a per-payout cap
-  ladder, minimum amount, or `min_amount_pct` of the account size). The older flat payout fields
-  (`min_days_between`, `max_share`, ...) are still accepted.
-
-## Funded-account mode
-
-Already funded? Tell VELOX where the account stands today and it simulates only what comes
-next. Pass the numbers as flags, as a file (`--start-state account.yaml`, keys: `balance`,
-`max_loss_floor`, `eod_peak`, `equity_peak`, `payouts_taken`, `days_since_payout`,
-`wins_since_payout`, `withdrawn_total`, `best_day`, `best_day_since_payout`,
-`balance_after_last_payout`), or both (flags win). The web UI has the same fields under
-"My funded account".
+Or from the command line, with the sample journal in the repo:
 
 ```bash
-velox simulate trades.csv -p samuel-instant-100k --tz America/New_York --fee 0 \
-  --monthly-fee 150 --start-balance 102000 --start-floor 97500 --start-payouts 0
+uv run velox simulate tests/fixtures/futures_journal.csv -p topstep-50k \
+    --tz America/Chicago --fee 49 --out out/report.html
 ```
 
-- `--start-floor` is the max-loss level your dashboard shows. VELOX works out the trailing peak
-  from it, and rejects a level the preset's rules cannot produce from your state (a sign that
-  the preset, the account size or the payouts taken do not match your account).
-- Other flags: `--start-peak` (high-water mark), `--start-payouts`, `--start-days` (trading days
-  since the last payout), `--start-withdrawn`, `--start-best-day`,
-  `--start-best-day-since-payout` (defaults to `--start-best-day` before the first payout),
-  `--start-after-payout`.
-- The challenge and activation fees are sunk once you are funded, so a resumed run does not
-  charge them. If the firm refunds the challenge fee with the first payout and you have not
-  had one yet, pass the fee you paid with `--fee` and the refund is counted.
-- A balance at or below a floor is rejected: that account has already breached.
+Open `out/report.html` in any browser. It's a single file with no network calls.
 
-Runs that start funded (a resumed account, or any instant-funded preset) add a **funded
-outlook** to the result (`SimulationResult.funded`, the tearsheet and the web UI):
+> [!TIP]
+> On OneDrive or Dropbox, keep the virtualenv outside the synced folder, because sync clients
+> lock files in `.venv`: set `UV_PROJECT_ENVIRONMENT` to a path outside it before `uv sync`.
 
-- P(reach the next payout) and P(breach before it), with 95% Wilson intervals; P(any breach),
-  P(still open) at the end of the horizon;
-- expected number of payouts, gross amount, amount to you after the split, and monthly fees;
-- days to the next payout (p10-p90) and P(paid by day d); median size of that payout;
-- breaches by rule;
-- breach-before-payout risk at every size, and the largest size whose risk is at most 5%, 10%
-  and 20% (judged on the upper end of the 95% interval), as a risk per trade when the log has
-  a risk column.
+## What you get
 
-`--monthly-fee` (any preset) subtracts a subscription from EV for every full
-`--days-per-month` (default 21) trading days the account stays open; the first month is taken
-to be in `--fee`. These are probabilities from your past trades, not advice.
+**A report that explains itself.** Every chart says what it answers, how to read it, and
+what it means for your numbers. A glossary at the end covers every term. It works offline, in
+light and dark mode.
 
-## Samuel & Co Trading
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/report-risk-dark.png">
+  <img alt="Chart of the chance of a payout and of a breach before it, by position size, with the safe-size table" src="docs/images/report-risk-light.png" width="760">
+</picture>
 
-Rules checked on 2026-11-30 against samuelandcotrading.com (the Get Funded page, the Get Funded
-Programme Agreement and its Appendix A, the Instant Funding Trader Agreement and the Jan 2026
-info packs). Each preset lists its sources and open questions.
+- **Challenge mode.** Pass probability at each size, how attempts fail (daily loss, max loss,
+  out of time), the size with the best expected value per attempt, and the payout you would
+  need just to break even on fees.
+- **Funded-account mode.** Already funded? Enter your balance, drawdown floor and payouts so
+  far, and VELOX simulates only what comes next: chance of the next payout, chance of breaching
+  first, when the payout arrives, and the largest safe size.
+- **Honest uncertainty.** Every probability comes with a 95% interval. Edge-haircut stress tests
+  show what happens if 25% or 50% of your past edge doesn't carry forward.
+- **Firm rules as data.** 28 versioned presets, each with its sources, the date it was
+  checked, and the rule questions it could not settle. A custom firm is one YAML file.
+- **Your broker's exports.** Generic CSV, MetaTrader 5, Tradovate and cTrader. A data-quality
+  check runs before any simulation.
+- **Real-world limits.** Intra-trade drawdown (MAE), whole-contract sizing, and broker leverage
+  caps per asset class.
+- **Three ways in.** The web app (`velox serve`), the CLI, and a stateless HTTP API with
+  OpenAPI docs. All three produce the same result.
+- **Private by design.** Everything runs on your machine. Uploads are parsed in memory and never
+  stored, and there's no account or telemetry.
 
-| Preset | Evaluation | Daily loss | Max loss | Payouts |
-|---|---|---|---|---|
-| `samuel-instant-*` (5K-100K) | none | 3% | 5% trailing the closed balance, locks at the start; locks at the start on the first payout | 3% buffer stays in; best day <= 25% of lifetime profit; first on demand, then every 21 trading days |
-| `samuel-qualified-*` (25K-100K) | none | 3% | as Instant | as Instant, every 10 trading days (14 calendar days) |
-| `samuel-advanced-*` (250K, 400K) | 10% target | 5% | 6% static; locks at the start on the first payout | first on demand, then every 21 trading days |
+<details>
+<summary><b>The web app</b></summary>
+<br>
+<img alt="The VELOX web app: upload a trade log, pick a firm preset, enter funded-account details" src="docs/images/web-app.png" width="760">
+</details>
 
-All pay 80%, and the trading day rolls at 17:00 New York time. Fees are in GBP on the site:
-convert them to USD for `--fee` / `--monthly-fee`.
+## How it works
 
-Open questions (also listed in each preset):
-
-- The payout cadence after the first payout is 30 days on one official page and 14 on two
-  others. The Instant presets use about 30 days; change `min_days_since_payout` to 10 for 14.
-- Is the daily loss % of the starting balance (modelled) or of the day's reference level
-  (`pct_of: day_start`)?
-- Does floating P&L count against the max loss (modelled: yes)?
-- Advanced: the payout request policy (withdraw only profit above a 3% cushion, at least 1% of
-  the account per request) is a VELOX assumption, not a firm rule. Withdrawing all profit would
-  breach. Whether the funded account continues from the passed balance is not published.
-- Not modelled: the 30-day inactivity breach, the 3-minute news blackout, and positions held
-  over the 17:00 rollover.
-
-VELOX is not affiliated with any prop firm. Firm rules change often, so confirm them on your
-own account. Nothing here is financial advice.
-
-## Layout
-
-```
-src/velox/
-  domain/    trades, calendar, sizing, daybook, stats, rules/{spec,reference}   (pure)
-  ingest/    generic CSV, MT5, Tradovate, data-quality report
-  presets/   versioned firm rule YAMLs
-  sim/       resamplers, regime HMM, vectorised engine, optimizer (EV, Wilson CIs)
-  report/    HTML tearsheet: template + shared renderer.js / tearsheet.css
-  app/       simulation orchestration, CLI, FastAPI app (api.py) + web UI (web/)
-tests/       golden rule scenarios, engine-vs-reference parity, adapters, pipeline, API
+```mermaid
+flowchart LR
+    A[Your trade log] --> B[Group into the firm's<br/>trading days]
+    B --> C[Resample whole days<br/>in blocks: 10,000 futures]
+    C --> D[Scale every trade<br/>×0.25 … ×2]
+    D --> E[Apply the firm's rules<br/>day by day]
+    E --> F[Pass / payout / breach<br/>odds and EV per size]
+    F --> G[Report: HTML + JSON]
 ```
 
-The rule maths lives once, in `domain/rules/spec.py`, written with NumPy operations. The plain
-Python reference engine (`domain/rules/reference.py`) and the vectorised engine
-(`sim/engine.py`) both call it. `tests/unit/test_engine_parity.py` checks them against each
-other outcome-for-outcome on more than 2,000 randomised multi-stage paths.
+1. **Your trades, not assumptions.** VELOX never asks for a win rate or a risk-reward ratio. It
+   resamples the trading days you actually had.
+2. **Streaks survive.** Days are drawn in blocks (a stationary bootstrap), so a bad week stays a
+   bad week. An optional regime model (HMM) keeps calm and volatile periods apart.
+3. **Same futures at every size.** Each size multiplier replays the *same* simulated futures, so
+   the differences between sizes come from size alone, not from noise.
+4. **The firm's rules, exactly.** Static, end-of-day and intraday trailing drawdowns, daily loss
+   limits, consistency rules, minimum days, profit buffers, payout schedules and caps, with day
+   boundaries in the firm's own timezone.
+5. **Money, not just odds.** Expected value counts your share of payouts minus challenge,
+   activation and monthly fees.
+6. **Reproducible.** The same inputs and seed give byte-identical results.
+
+The rule logic is written once and checked by two independent engines: a readable reference
+engine and a fast vectorised one. They are compared outcome for outcome on more than 2,000
+randomised paths. More detail: [How a simulation works](docs/reference.md#how-a-simulation-works).
+
+## Supported firms
+
+| Firm | Presets |
+|---|---|
+| **FTMO** | `ftmo-2step`, `ftmo-1step`, `ftmo-1step-bestday` |
+| **Topstep** | `topstep-50k`, `topstep-100k`, `topstep-150k` |
+| **Apex Trader Funding** | `apex-eod-50k` |
+| **E8 Markets** | `e8-signature-50k` |
+| **FundingPips** | `fundingpips-2step-flex`, `fundingpips-2step-flex-95`, `fundingpips-1step-flex` |
+| **FundedNext** | `fundednext-stellar-2step`, `fundednext-stellar-1step` |
+| **The5ers** | `the5ers-high-stakes-100k` |
+| **Alpha Capital Group** | `alpha-pro-6`, `alpha-pro-8`, `alpha-pro-10`, `alpha-swing` |
+| **Samuel & Co Trading** | `samuel-instant-{5k…100k}`, `samuel-qualified-{25k,50k,100k}`, `samuel-advanced-{250k,400k}` ([notes](docs/firms/samuel-and-co.md)) |
+
+`uv run velox presets` lists them all. Firms change their rules often: every preset records when
+it was checked and what it still needs confirmed, so read those before trusting a number.
+
+## Trade log formats
+
+| `--format` | Source |
+|---|---|
+| `generic` | Any CSV with `open_time, close_time, pnl` (plus optional `symbol, units, risk, mae, price`) |
+| `mt5` | MetaTrader 5 *Positions* history export |
+| `tradovate` | Tradovate *Performance* report |
+| `ctrader` | cTrader *History* export |
+
+`velox inspect` shows what VELOX read before you simulate. See
+[Trade log formats](docs/reference.md#trade-log-formats) for column details and timezones.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `velox serve` | Web app and HTTP API on `127.0.0.1:8765` (API docs at `/api/docs`) |
+| `velox simulate` | Monte Carlo across sizes and write the HTML/JSON report |
+| `velox inspect` | Data-quality check of a log under a firm's trading calendar |
+| `velox replay` | Run your actual history, in order, through the rules |
+| `velox presets` | List bundled firm presets |
+
+Every option is documented in [docs/reference.md](docs/reference.md) and in `--help`.
+
+## What VELOX is not
+
+- **Not a strategy or a signal.** It sizes the strategy you already have. If your trades have no
+  edge, it will tell you so.
+- **Not a forecast.** It shows the range of outcomes your past trades imply. Markets change, and
+  edges decay: use the haircut stress test.
+- **Not affiliated with any prop firm**, and not financial advice. Confirm rules on your own
+  account.
 
 ## Development
 
 ```bash
-uv run pytest
+uv run pytest            # unit, property, statistical, golden-rule and browser UI tests
 uv run ruff check .
-
-# web UI end to end (Playwright, part of the suite; skipped if Chromium is missing)
-uv run playwright install chromium        # once
-uv run pytest tests/ui                    # VELOX_UI_SHOTS=<dir> saves screenshots
-
-# fallback without Playwright: headless Chrome over CDP (Node >= 22; needs `velox serve`)
-node scripts/ui_smoke.mjs
 ```
 
-`tests/ui/test_web_ui.py` starts the app on a free port and drives it like a trader: presets
-grouped by firm, every Samuel & Co preset, each fixture export, inline validation of bad
-input, an evaluation run, a funded-account run, both downloads, the "results out of date"
-banner, remembered settings, and phone width in light and dark.
-
-The pre-pivot equity backtester is archived on branch `legacy/backtester` and tag
-`v0-legacy-backtester`.
+The UI tests drive the web app in headless Chromium (`uv run playwright install chromium` once).
+Architecture decisions live in [docs/adr](docs/adr), and the domain vocabulary in
+[GLOSSARY.md](GLOSSARY.md).
