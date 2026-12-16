@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can a system pay for the Samuel &amp; Co account? Research report, December 2026</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #eef1f4; --sheet: #ffffff; --ink: #18222d; --muted: #5a6571; --rule: #d6dce2;
+  --grid: #e2e7ec; --gain: #1d7a57; --loss: #b8361e; --line: #b7791f; --slate: #9aa6b2;
+  --s1: #2667c9; --s2: #7a4fc4; --s3: #12977a;
+  --display: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --text: "Charter", "Iowan Old Style", "Cambria", "Georgia", serif;
+  --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #12171c; --sheet: #1a2129; --ink: #e6ebf0; --muted: #98a3ae; --rule: #2c3540;
+    --grid: #28313b; --gain: #3db083; --loss: #e2603f; --line: #e0a43a; --slate: #56636f;
+    --s1: #4f8ee6; --s2: #a07ae0; --s3: #2bb390;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--paper); }
+body { margin: 0; color: var(--ink); font: 17px/1.65 var(--text); }
+main { max-width: 1000px; margin: 0 auto; padding: 56px 24px 80px; }
+.prose, .prose-wide { max-width: 68ch; }
+h1, h2, h3, .num, .kicker, figcaption, table, .pill, .chip, dt { font-family: var(--display); }
+h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.04; font-weight: 600; margin: 8px 0 20px;
+     letter-spacing: -0.015em; max-width: 18ch; }
+h2 { font-size: 28px; line-height: 1.15; font-weight: 600; margin: 0 0 14px; }
+h3 { font-size: 19px; font-weight: 600; margin: 28px 0 6px; }
+p { margin: 0 0 14px; }
+a { color: var(--s1); }
+.kicker { color: var(--muted); font-size: 15px; }
+.lede { font-size: 21px; line-height: 1.5; max-width: 58ch; margin-bottom: 28px; }
+.answer { display: inline-block; font: 600 22px/1 var(--display); color: var(--loss);
+          border-bottom: 3px solid var(--loss); padding-bottom: 4px; margin: 4px 0 18px; }
+.byline { font: 14px/1.5 var(--ui); color: var(--muted); }
+
+/* sections: numbered because the report is read in order */
+section { position: relative; padding: 56px 0 8px; border-top: 1px solid var(--rule); margin-top: 48px; }
+section > .n { position: absolute; left: -64px; top: 58px; font: 600 28px/1 var(--display);
+               color: var(--slate); width: 48px; text-align: right; }
+@media (max-width: 1140px) { section > .n { position: static; display: block; text-align: left; margin-bottom: 6px; font-size: 18px; } }
+
+/* hero chart */
+.hero { background: var(--sheet); border-radius: 18px; padding: 28px 28px 18px; margin: 8px -4px 0;
+        border: 1px solid var(--rule); }
+.hero h2 { font-size: 22px; margin-bottom: 4px; }
+figure { margin: 24px 0 8px; }
+figure.card { background: var(--sheet); border-radius: 14px; padding: 18px 18px 10px; border: 1px solid var(--rule); }
+figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; line-height: 1.45; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { font-family: var(--display); fill: var(--muted); font-size: 12px; }
+svg .lab { fill: var(--ink); font-size: 13px; }
+svg .strong { fill: var(--ink); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font: 13px/1.4 var(--display); color: var(--muted); margin: 6px 0 0; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); display: inline-block; }
+.legend i.bar { border-radius: 2px; }
+.legend i.dash { width: 18px; height: 0; border-top: 2px dashed var(--c); border-radius: 0; background: none; }
+
+/* facts */
+dl.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px 28px;
+           margin: 20px 0 0; padding: 18px 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); }
+dl.facts dt { font-size: 13px; color: var(--muted); font-weight: 400; }
+dl.facts dd { margin: 2px 0 0; font: 600 20px/1.25 var(--display); }
+
+/* process */
+ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 18px 0 0; display: grid; gap: 14px; max-width: 72ch; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: start; }
+ol.steps li::before { content: counter(s); font: 600 18px/34px var(--display); width: 34px; height: 34px;
+                      border-radius: 50%; border: 2px solid var(--ink); text-align: center; }
+ol.steps b { font-family: var(--display); font-weight: 600; }
+
+/* tables */
+.table-wrap { overflow-x: auto; margin: 18px 0 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 10px; border-bottom: 1px solid var(--rule); text-align: right; vertical-align: top; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 400; color: var(--muted); font-size: 13px; }
+td.why { text-align: left; font-family: var(--text); font-size: 15px; color: var(--muted); min-width: 26ch; }
+.pill { display: inline-block; font-size: 13px; padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+        border: 1.5px solid var(--c); color: var(--c); }
+.neg { color: var(--loss); } .pos { color: var(--gain); }
+
+/* callouts and options */
+.callout { border-left: 3px solid var(--ink); padding: 2px 0 2px 16px; margin: 20px 0; max-width: 66ch; font-size: 18px; }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 20px 0; }
+.option { background: var(--sheet); border: 1px solid var(--rule); border-radius: 14px; padding: 18px 18px 8px; }
+.option h3 { margin-top: 0; }
+.option .cost { font: 14px/1.4 var(--display); color: var(--muted); margin-bottom: 10px; }
+ul.rules { padding-left: 20px; max-width: 66ch; }
+ul.rules li + li { margin-top: 6px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.two > * { min-width: 0; }
+#hero-chart, figure.card > div { overflow-x: auto; }
+@media (max-width: 760px) { #hero-chart svg, figure.card > div > svg { min-width: 620px; } .two > figure.card > div > svg { min-width: 420px; } }
+@media (max-width: 760px) { .two { grid-template-columns: 1fr; } main { padding-top: 36px; } .hero { padding: 18px 14px 12px; } }
+footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--rule); font: 13px/1.6 var(--ui); color: var(--muted); }
+code { font-size: 0.88em; }
+@media print { html { background: #fff; } .hero, figure.card, .option { border-color: #ccc; } section { break-inside: avoid-page; } }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <div class="kicker">Research report for the Samuel &amp; Co Instant Funded 100K, December 2026</div>
+  <h1>Can a trading system pay for this account?</h1>
+  <div class="answer">Not yet.</div>
+  <p class="lede">Seven strategies were tested against the broker's real prices and costs. None makes
+    enough to cover the account's fees with an acceptable chance of losing it. The account can be run
+    safely at small size, but on average it would cost money, not make it.</p>
+  <p class="byline">Prepared by TK for Rohan. Every number comes from the code and data in the
+    <code>velox</code> repository (<code>momentum/</code>). The method, files and caveats are at the end.</p>
+</header>
+
+<div class="hero" role="group" aria-labelledby="hero-title">
+  <h2 id="hero-title">Every strategy sits below the waterline</h2>
+  <p class="byline" style="margin:0">Yearly result after spreads, commission, slippage and swaps, before the firm's split and fees.
+    Each dot is one test period. The account only pays for itself to the right of the dashed lines.</p>
+  <div id="hero-chart"></div>
+  <div class="legend" id="hero-legend"></div>
+</div>
+
+<section>
+  <span class="n">1</span>
+  <h2>The account and the bar it sets</h2>
+  <div class="prose">
+    <p>The account is funded from day one, so there's no challenge to pass. It's a live $100k account
+      that pays 80% of withdrawn profit and closes for good if it breaks a loss rule.</p>
+  </div>
+  <dl class="facts">
+    <div><dt>Balance today</dt><dd>$99,953.90</dd></div>
+    <div><dt>Account closes at</dt><dd>5% below the high (trailing)</dd></div>
+    <div><dt>Daily loss limit</dt><dd>3% (also closes it)</dd></div>
+    <div><dt>Profit to you</dt><dd>80% of withdrawals</dd></div>
+    <div><dt>Running cost</dt><dd>£150 a month, about $2,280 a year</dd></div>
+    <div><dt>Other rules</dt><dd>3% buffer stays in; best day ≤ 25% of profit</dd></div>
+  </dl>
+  <div class="prose">
+    <h3>What "good enough" means</h3>
+    <p>We agreed the bar before testing. A strategy has to clear all three:</p>
+    <ul class="rules">
+      <li><b>Make about $2.3k a year for you</b>, after the 80% split and the fees. That needs roughly
+        <b>$5,700 a year of trading profit</b>; just covering the fees needs about $2,850.</li>
+      <li><b>Keep the chance of losing the account before a payout under 5%</b> over the next 12 months.</li>
+      <li><b>Still make money if half of its past edge disappears.</b></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <span class="n">2</span>
+  <h2>How the strategies were tested</h2>
+  <div class="prose"><p>The method is designed to stop us fooling ourselves. With enough tries, any backtest
+    can be made to look good. Each of these steps removes one way that happens.</p></div>
+  <ol class="steps">
+    <li><div><b>Write the rules down first.</b> Each strategy's rules and its pass mark were saved to git
+      before any test ran, so nothing could be adjusted to fit the results.</div></li>
+    <li><div><b>Test on 2008–2019 only.</b> Ideas are judged on this period. Anything that fails here is
+      dropped without ever looking at later data.</div></li>
+    <li><div><b>Check once on unseen data.</b> 2020–2026, and Rohan's own cTrader prices from March 2024,
+      are looked at once, at the end.</div></li>
+    <li><div><b>Charge the real costs.</b> Rohan's cost sheet: London-hours spreads, commission, slippage
+      and the broker's overnight swaps. For FX, past swaps are rebuilt from historical interest rates.</div></li>
+    <li><div><b>Simulate the account, not just the strategy.</b> VELOX replays each result 10,000 ways
+      against the firm's exact rules to estimate the chance of a payout, the chance of losing the account,
+      and the average money result after fees, at every position size.</div></li>
+  </ol>
+</section>
+
+<section>
+  <span class="n">3</span>
+  <h2>What was tested, and what happened</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Strategy</th><th>What it does</th><th>Best evidence, after costs</th><th>Verdict</th></tr></thead>
+      <tbody id="strategy-rows"></tbody>
+    </table>
+  </div>
+  <p class="byline">Seven strategies in total. Every extra idea raises the chance that one looks good by luck,
+    so each one tried is counted. Sharpe ratio: return per unit of risk; above about 0.5 is decent, near 0 is noise.</p>
+</section>
+
+<section>
+  <span class="n">4</span>
+  <h2>Sizing: the safe size loses money</h2>
+  <div class="prose">
+    <p>The two strongest candidates on Rohan's own prices are the trend strategy (tsmom) and the
+      Carver-style trend system. VELOX tested both at every size from ×0.1 to ×3, with the 2% personal daily
+      stop and the account's real hourly lows. ×1 is the size each was backtested at. For tsmom that's 0.25%
+      risk per trade, so ×2 is 0.5%, the most we agreed to risk on one position.</p>
+  </div>
+  <div class="two">
+    <figure class="card"><div id="size-tsmom"></div>
+      <figcaption>Trend strategy (tsmom). The largest size under 5% breach risk is ×2. At that size there's
+        a 41% chance of a payout within a year.</figcaption></figure>
+    <figure class="card"><div id="size-carver"></div>
+      <figcaption>Carver-style system. The largest size under 5% breach risk is ×0.7, with a 33% chance of a
+        payout. Above ×0.9 the breach risk climbs steeply.</figcaption></figure>
+  </div>
+  <div class="legend"><span><i style="--c:var(--gain)"></i>reach a payout within a year</span>
+    <span><i style="--c:var(--loss)"></i>lose the account before a payout</span>
+    <span><i class="dash" style="--c:var(--line)"></i>5% breach limit</span>
+    <span><i class="bar" style="--c:var(--gain);opacity:.3"></i>sizes under the limit</span></div>
+
+  <figure class="card"><div id="ev-chart"></div>
+    <figcaption>Average money result over a year after the split and $190/month, by size. At the sizes that
+      keep breach risk under 5%, both lose about $1,800. The Carver system only turns positive from ×1.5,
+      where the chance of losing the account is 44% or more; its best average, +$1,932 at ×3, comes with a 64%
+      chance of losing it. That's a lottery ticket, not a plan.</figcaption></figure>
+  <div class="legend"><span><i style="--c:var(--s1)"></i>tsmom</span><span><i style="--c:var(--s2)"></i>Carver-style</span>
+    <span>dots: largest size with breach risk under 5%</span></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>At the largest size under 5% breach risk</th><th>Size</th><th>Payout within a year</th><th>Breach first</th><th>Average result after fees</th><th>Best average at any size</th></tr></thead>
+      <tbody>
+        <tr><td>Trend (tsmom)</td><td>×2.0 (0.5% per trade)</td><td>41%</td><td>3.6%</td><td class="neg">−$1,815</td><td class="neg">−$833 at ×3 (18% breach)</td></tr>
+        <tr><td>Carver-style</td><td>×0.7</td><td>33%</td><td>3.7%</td><td class="neg">−$1,794</td><td class="pos">+$1,932 at ×3 (64% breach)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <span class="n">5</span>
+  <h2>Where the money goes</h2>
+  <div class="prose"><p>Two things decide whether a strategy survives this broker's costs: when orders are
+    filled, and how long positions are held.</p></div>
+  <figure class="card"><div id="timing-chart"></div>
+    <figcaption>The same strategies on Rohan's prices (Mar 2024 – Dec 2026) under four cost assumptions.
+      Filling FX at the daily rollover, when spreads widen, turns the breakout from +$924 into −$506.
+      All trading must happen in London hours.</figcaption></figure>
+  <div class="legend" id="timing-legend"></div>
+
+  <figure class="card"><div id="swap-chart"></div>
+    <figcaption>Yearly cost of holding each instrument the way the trend strategy does (average holds of 2–5
+      months), as a share of position size. Above 2% a year an instrument was dropped. Gold, silver, oil and
+      the Nasdaq fail mainly because of overnight swaps. A long index position held all year would pay about 7.5% in swaps on this
+      account.</figcaption></figure>
+</section>
+
+<section>
+  <span class="n">6</span>
+  <h2>Why the two new ideas failed</h2>
+  <div class="two">
+    <figure class="card"><div id="mr-chart"></div>
+      <figcaption>Index mean reversion (buy sharp dips in an uptrend), 2008–2019. 62% of trades won, but the
+        49 trades that hit the stop gave all of it back. Spreads and swaps took $3,313 of a $2,888 profit,
+        leaving −$425.</figcaption></figure>
+    <figure class="card"><div id="carry-chart"></div>
+      <figcaption>FX carry (hold the higher-interest currency), result by year, 2008–2019. The 2008 crash
+        alone cost $3,778, and only three years were positive. The swaps it earns are small because the broker
+        keeps a markup of up to about 2.8% a year.</figcaption></figure>
+  </div>
+  <div class="prose"><p>Both ideas really are unrelated to trend (daily correlation 0.15 and −0.04), which is
+    what a second leg needs. They just don't make money after this account's costs, so there's no
+    combination worth building.</p></div>
+</section>
+
+<section>
+  <span class="n">7</span>
+  <h2>What we recommend</h2>
+  <p class="callout">Don't run a system for income yet. If the account stays open, run it small, to prove the
+    cBot rather than to make money, under the risk rules below.</p>
+  <div class="options">
+    <div class="option"><h3>A. Pause the account</h3><div class="cost">Saves about $2,280 a year</div>
+      <p>Keep the research and the cBot, and restart only when a strategy clears the bar.</p></div>
+    <div class="option"><h3>B. Run tsmom small, as a live test</h3><div class="cost">Expect to lose about the fees; breach risk near zero at 0.25%</div>
+      <p>0.25% risk per trade, on the 11 cheap instruments (FX, S&amp;P 500, DAX, Nikkei). Compare live fills
+        with the backtest after a month on demo and a month live.</p></div>
+    <div class="option"><h3>C. Test a new type of strategy</h3><div class="cost">A long shot; same strict testing</div>
+      <p>For example, intraday trading on the hourly cTrader data, which avoids overnight swaps entirely.
+        It would be strategy number eight.</p></div>
+  </div>
+  <h3>Risk rules for anything that runs</h3>
+  <ul class="rules">
+    <li><b>Personal daily stop of 2%:</b> close everything and resume the next day. That stays well clear of
+      the firm's 3% limit, and on real hourly lows none of these strategies had a day near 3%.</li>
+    <li><b>At most 0.5% risk per position, and 1.5% across all open positions.</b></li>
+    <li><b>Trade in London hours only</b>, never at the daily rollover.</li>
+    <li><b>Flatten before major scheduled news.</b> The firm also bans trading 3 minutes either side.</li>
+  </ul>
+  <h3>Two questions for Rohan</h3>
+  <ul class="rules">
+    <li>Which option, A, B or C?</li>
+    <li>Do you have a way of trading yourself that you believe in? A few weeks of your own trades are enough
+      for VELOX to work out a safe size for this account. That may be a better route than a system.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="n">8</span>
+  <h2>Caveats</h2>
+  <ul class="rules">
+    <li><b>Short recent window.</b> Rohan's cTrader prices cover only Mar 2024 – Dec 2026 (2.7 years). The
+      Carver system's strong result there (Sharpe 0.61) contrasts with 0.07 on 2008–2019, so treat it as luck
+      until proven otherwise.</li>
+    <li><b>History uses today's costs.</b> Spreads come from today's sheet. FX swaps are rebuilt from
+      historical rates, but non-FX swaps use today's rates, which overstates past costs for indices and
+      commodities.</li>
+    <li><b>The earlier holdout was seen.</b> The 2020–2026 data was used to judge the first four trend
+      designs, so it's no longer fully unseen for them.</li>
+    <li><b>Firm rules were interpreted.</b> Payout timing (14 vs 30 days) and how the daily limit is measured
+      differ between Samuel &amp; Co's documents. VELOX uses the stricter reading.</li>
+    <li><b>Not financial advice.</b> These are probabilities from past data. Markets change, and edges decay.</li>
+  </ul>
+</section>
+
+<footer>
+  <p>Files in <code>momentum/</code>: <code>out/ctrader/results.md</code> (rerun on Rohan's data),
+    <code>out/meanrev/RESULTS.md</code> and <code>out/carry/RESULTS.md</code> (pre-registered tests, with the rules in
+    <code>out/preregistration_*.md</code>), <code>out/carver/</code> (Carver-style system),
+    <code>out/final/sizing_summary.json</code> (the sizing runs above), <code>REPORT.md</code> (the first round).
+    Interest rates: OECD 3-month interbank rates via FRED. Simulator: VELOX, 10,000 simulated years per size.</p>
+  <p>Not affiliated with Samuel &amp; Co Trading. Not financial advice.</p>
+</footer>
+</main>
+
+<script>
+const D = {
+  hero: [
+    { name: "Carver-style", pts: [["2020–26", 459], ["cTrader 2024–26", 2462]] },
+    { name: "Trend (tsmom)", pts: [["2008–19", -317], ["cTrader 2024–26", 959]] },
+    { name: "Blend of 3 trend", pts: [["cTrader 2024–26", 414]] },
+    { name: "Breakout", pts: [["2020–26", 327], ["cTrader 2024–26", 338]] },
+    { name: "Trend + regime", pts: [["cTrader 2024–26", -55]] },
+    { name: "Index mean reversion", pts: [["2008–19", -35]] },
+    { name: "FX carry", pts: [["2008–19", -470]] },
+  ],
+  breakeven: 2850, target: 5725,
+  strategies: [
+    ["Breakout", "Buys a 60-day high, sells a 60-day low, with stops", "+$924 on cTrader 2024–26 (Sharpe 0.11)", "too weak", "--slate"],
+    ["Trend (tsmom)", "Follows 2-, 6- and 12-month price trends, weekly", "+$2,619 on cTrader 2024–26 (Sharpe 0.65); −$3,798 on 2008–19", "too weak", "--slate"],
+    ["Trend + regime", "Moving-average trend, only in calm markets", "−$150 on cTrader 2024–26", "failed", "--loss"],
+    ["Blend of the three", "The three trend designs at a third of the risk each", "+$1,131 on cTrader 2024–26 (Sharpe 0.22)", "too weak", "--slate"],
+    ["Carver-style", "Continuous trend system sized by volatility", "+$6,722 on cTrader 2024–26 (Sharpe 0.61), but Sharpe 0.07 on 2008–19", "too risky at a useful size", "--line"],
+    ["Index mean reversion", "Buys sharp dips in S&P, Nasdaq, DAX and Nikkei uptrends", "−$425 on 2008–19 (Sharpe −0.04)", "failed", "--loss"],
+    ["FX carry", "Holds the higher-interest currency of 8 pairs", "−$5,636 on 2008–19 (Sharpe −0.39)", "failed", "--loss"],
+  ],
+  size: {
+    tsmom: { k: [0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,2,2.1,2.2,2.3,2.4,2.5,2.6,2.7,2.8,2.9,3], safe: 2.0 },
+    carver: { k: null, safe: 0.7 },
+  },
+  timing: {
+    groups: ["Breakout", "Trend (tsmom)", "Blend"],
+    series: [["London median", [924, 2619, 1131], "--s1"], ["London 95th percentile", [789, 2578, 1045], "--s3"],
+             ["No swap credits", [326, 2345, 682], "--slate"], ["FX filled at rollover", [-506, 2165, 151], "--loss"]],
+  },
+  swaps: [["WTI oil", 5.04], ["Gold", 3.09], ["Silver", 3.03], ["Nasdaq 100", 2.64], ["S&P 500", 1.73], ["Nikkei 225", 0.99],
+          ["AUDJPY", 0.92], ["EURJPY", 0.85], ["USDJPY", 0.85], ["DAX", 0.77], ["GBPUSD", 0.19], ["AUDUSD", 0.19],
+          ["EURUSD", 0.13], ["GBPJPY", 0.06], ["USDCAD", 0.04]],
+  mr: [["Trades closed on the signal (282)", 12495], ["Trades stopped out (49)", -12920], ["Net", -425]],
+  carry: { 2008: -3778, 2009: 1254, 2010: -8, 2011: -1116, 2012: 586, 2013: -378, 2014: -298, 2015: -1229, 2016: 139, 2017: -217, 2018: -338, 2019: -253 },
+};
+</script>
+<script id="sizing" type="application/json">{"tsmom_stop2":{"grid":[{"k":0.1,"ev":-2280.0,"payout":0.0,"breach":0.0},{"k":0.2,"ev":-2280.0,"payout":0.0,"breach":0.0},{"k":0.3,"ev":-2280.0,"payout":0.0,"breach":0.0},{"k":0.4,"ev":-2280.0,"payout":0.0,"breach":0.0},{"k":0.5,"ev":-2280.0,"payout":0.0,"breach":0.0},{"k":0.6,"ev":-2279.96,"payout":0.0004,"breach":0.0},{"k":0.7,"ev":-2279.53,"payout":0.0043,"breach":0.0},{"k":0.8,"ev":-2277.53,"payout":0.0142,"breach":0.0},{"k":0.9,"ev":-2272.74,"payout":0.0321,"breach":0.0},{"k":1.0,"ev":-2263.63,"payout":0.0574,"breach":0.0001},{"k":1.1,"ev":-2248.74,"payout":0.0891,"breach":0.0002},{"k":1.2,"ev":-2227.54,"payout":0.13,"breach":0.0002},{"k":1.3,"ev":-2200.83,"payout":0.1687,"breach":0.0007},{"k":1.4,"ev":-2166.3,"payout":0.2054,"breach":0.0027},{"k":1.5,"ev":-2124.96,"payout":0.2452,"breach":0.0049},{"k":1.6,"ev":-2076.13,"payout":0.2821,"breach":0.008},{"k":1.7,"ev":-2021.52,"payout":0.32,"breach":0.0129},{"k":1.8,"ev":-1959.45,"payout":0.3496,"breach":0.0195},{"k":1.9,"ev":-1890.8,"payout":0.3817,"breach":0.029},{"k":2.0,"ev":-1815.42,"payout":0.4123,"breach":0.0364},{"k":2.1,"ev":-1734.14,"payout":0.4335,"breach":0.0459},{"k":2.2,"ev":-1648.56,"payout":0.4531,"breach":0.0563},{"k":2.3,"ev":-1554.0,"payout":0.4706,"breach":0.0725},{"k":2.4,"ev":-1439.16,"payout":0.4765,"breach":0.1099},{"k":2.5,"ev":-1344.54,"payout":0.4913,"breach":0.1205},{"k":2.6,"ev":-1244.44,"payout":0.5014,"breach":0.1347},{"k":2.7,"ev":-1144.75,"payout":0.5102,"breach":0.145},{"k":2.8,"ev":-1041.25,"payout":0.5182,"breach":0.1561},{"k":2.9,"ev":-938.86,"payout":0.5261,"breach":0.1682},{"k":3.0,"ev":-832.79,"payout":0.5314,"breach":0.1806}]},"carver_stop2":{"grid":[{"k":0.1,"ev":-2280.0,"payout":0.0,"breach":0.0},{"k":0.2,"ev":-2279.89,"payout":0.0007,"breach":0.0},{"k":0.3,"ev":-2272.88,"payout":0.0282,"breach":0.0},{"k":0.4,"ev":-2230.63,"payout":0.1188,"breach":0.0002},{"k":0.5,"ev":-2134.19,"payout":0.2297,"breach":0.003},{"k":0.6,"ev":-1984.92,"payout":0.286,"breach":0.0098},{"k":0.7,"ev":-1793.8,"payout":0.3292,"breach":0.0375},{"k":0.8,"ev":-1588.65,"payout":0.3447,"breach":0.0741},{"k":0.9,"ev":-1355.15,"payout":0.3617,"breach":0.1063},{"k":1.0,"ev":-1108.69,"payout":0.3786,"breach":0.1422},{"k":1.1,"ev":-817.05,"payout":0.3872,"breach":0.2157},{"k":1.2,"ev":-634.13,"payout":0.3613,"breach":0.3224},{"k":1.3,"ev":-390.44,"payout":0.3548,"breach":0.388},{"k":1.4,"ev":-210.5,"payout":0.3515,"breach":0.4278},{"k":1.5,"ev":14.77,"payout":0.3596,"breach":0.4426},{"k":1.6,"ev":249.61,"payout":0.3683,"breach":0.4546},{"k":1.7,"ev":473.49,"payout":0.3721,"breach":0.4708},{"k":1.8,"ev":679.19,"payout":0.3751,"breach":0.48},{"k":1.9,"ev":826.95,"payout":0.3673,"breach":0.5033},{"k":2.0,"ev":956.0,"payout":0.3646,"breach":0.5138},{"k":2.1,"ev":1119.3,"payout":0.3606,"breach":0.5279},{"k":2.2,"ev":1270.14,"payout":0.3572,"breach":0.5402},{"k":2.3,"ev":1389.03,"payout":0.3481,"breach":0.5558},{"k":2.4,"ev":1446.11,"payout":0.3366,"breach":0.5746},{"k":2.5,"ev":1501.74,"payout":0.3287,"breach":0.5874},{"k":2.6,"ev":1590.84,"payout":0.3252,"breach":0.5941},{"k":2.7,"ev":1712.72,"payout":0.3213,"breach":0.6036},{"k":2.8,"ev":1807.76,"payout":0.3142,"breach":0.6178},{"k":2.9,"ev":1902.62,"payout":0.3085,"breach":0.6289},{"k":3.0,"ev":1931.64,"payout":0.2999,"breach":0.6412}]}}</script>
+<script>
+(function () {
+  const NS = "http://www.w3.org/2000/svg";
+  const sz = JSON.parse(document.getElementById("sizing").textContent);
+  const $ = (id) => document.getElementById(id);
+  const money = (v) => (v < 0 ? "−" : v > 0 ? "+" : "") + "$" + Math.abs(Math.round(v)).toLocaleString("en-US");
+  const kmoney = (v) => (v < 0 ? "−" : "") + "$" + (Math.abs(v) >= 1000 ? (Math.abs(v) / 1000).toFixed(Math.abs(v) % 1000 ? 1 : 0) + "k" : Math.abs(v));
+  function s(tag, attrs, text) {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function svg(w, h, label) { return s("svg", { viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": label }); }
+  function ticks(lo, hi, n) {
+    const span = hi - lo, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => span / x <= n);
+    const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(8));
+    return out;
+  }
+  const col = (v) => `var(${v})`;
+
+  // hero: dot plot against the break-even and target lines
+  (function hero() {
+    const W = 920, rowH = 44, top = 34, left = 170, right = 24, H = top + D.hero.length * rowH + 28;
+    const lo = -1000, hi = 6500, X = (v) => left + (v - lo) / (hi - lo) * (W - left - right);
+    const g = svg(W, H, "Yearly result after costs for each strategy and test period, all below the fee break-even line");
+    for (const t of ticks(lo, hi, 8)) {
+      g.append(s("line", { x1: X(t), x2: X(t), y1: top - 6, y2: H - 24, stroke: t === 0 ? "var(--ink)" : "var(--grid)", "stroke-width": t === 0 ? 1.2 : 1 }));
+      g.append(s("text", { x: X(t), y: H - 6, "text-anchor": "middle" }, kmoney(t)));
+    }
+    // waterline zone
+    g.append(s("rect", { x: X(D.breakeven), y: top - 6, width: X(hi) - X(D.breakeven), height: H - 24 - top + 6, fill: "var(--gain)", opacity: 0.07 }));
+    for (const [v, lab] of [[D.breakeven, "covers fees ($2,850)"], [D.target, "meets the bar ($5,725)"]]) {
+      g.append(s("line", { x1: X(v), x2: X(v), y1: top - 10, y2: H - 24, stroke: "var(--line)", "stroke-width": 2, "stroke-dasharray": "6 5" }));
+      g.append(s("text", { x: X(v) + 6, y: top - 14, class: "strong", style: "fill:var(--line)" }, lab));
+    }
+    const shapes = { "2008–19": "--slate", "2020–26": "--s3", "cTrader 2024–26": "--s1" };
+    D.hero.forEach((r, i) => {
+      const y = top + i * rowH + rowH / 2;
+      g.append(s("text", { x: 0, y: y + 4, class: "lab" }, r.name));
+      const xs = r.pts.map((p) => X(p[1]));
+      if (xs.length > 1) g.append(s("line", { x1: Math.min(...xs), x2: Math.max(...xs), y1: y, y2: y, stroke: "var(--slate)", "stroke-width": 2, opacity: 0.6 }));
+      r.pts.forEach(([per, v]) => {
+        g.append(s("circle", { cx: X(v), cy: y, r: 7, fill: col(shapes[per]), stroke: "var(--sheet)", "stroke-width": 2 }));
+        g.append(s("text", { x: X(v), y: y - 12, "text-anchor": "middle", class: "strong" }, money(v)));
+      });
+    });
+    $("hero-chart").append(g);
+    $("hero-legend").innerHTML = Object.entries(shapes).map(([k, c]) => `<span><i style="--c:var(${c})"></i>${k}</span>`).join("")
+      + `<span><i class="dash" style="--c:var(--line)"></i>what the account needs</span>`;
+  })();
+
+  // strategy table
+  $("strategy-rows").innerHTML = D.strategies.map(([n, what, ev, verdict, c]) =>
+    `<tr><td><b>${n}</b></td><td class="why">${what}</td><td class="why">${ev}</td><td><span class="pill" style="--c:var(${c})">${verdict}</span></td></tr>`).join("");
+
+  // line chart over size
+  function lineChart(el, title, rows, series, opts) {
+    const W = opts.W || 440, H = opts.H || 260, m = { l: 48, r: 14, t: 30, b: 30 };
+    const ks = rows.map((r) => r.k), x0 = ks[0], x1 = ks[ks.length - 1];
+    const X = (k) => m.l + (k - x0) / (x1 - x0) * (W - m.l - m.r);
+    const Y = (v) => H - m.b - (v - opts.y0) / (opts.y1 - opts.y0) * (H - m.t - m.b);
+    const g = svg(W, H, title);
+    g.append(s("text", { x: 0, y: 14, class: "strong" }, title));
+    if (opts.safe != null) g.append(s("rect", { x: X(x0), y: m.t, width: X(opts.safe) - X(x0), height: H - m.t - m.b, fill: "var(--gain)", opacity: 0.08 }));
+    for (const t of ticks(opts.y0, opts.y1, 5)) {
+      g.append(s("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === 0 ? "var(--ink)" : "var(--grid)" }));
+      g.append(s("text", { x: m.l - 6, y: Y(t) + 4, "text-anchor": "end" }, opts.yfmt(t)));
+    }
+    for (const t of [0.5, 1, 1.5, 2, 2.5, 3]) g.append(s("text", { x: X(t), y: H - 8, "text-anchor": "middle" }, "×" + t));
+    if (opts.hline != null) g.append(s("line", { x1: m.l, x2: W - m.r, y1: Y(opts.hline), y2: Y(opts.hline), stroke: "var(--line)", "stroke-width": 2, "stroke-dasharray": "6 5" }));
+    for (const sr of series) {
+      g.append(s("polyline", { points: rows.map((r) => `${X(r.k)},${Y(sr.v(r))}`).join(" "), fill: "none", stroke: col(sr.c), "stroke-width": 2.5, "stroke-linejoin": "round" }));
+    }
+    for (const mk of opts.marks || []) {
+      const r = rows.find((q) => Math.abs(q.k - mk.k) < 1e-9); if (!r) continue;
+      const sr = series[mk.s || 0];
+      g.append(s("circle", { cx: X(r.k), cy: Y(sr.v(r)), r: 5, fill: col(sr.c), stroke: "var(--sheet)", "stroke-width": 2 }));
+      g.append(s("text", { x: X(r.k) + (mk.dx || 0), y: Y(sr.v(r)) + (mk.dy || -10), "text-anchor": mk.anchor || "middle", class: "strong" }, mk.label));
+    }
+    el.append(g);
+  }
+  const pct = (v) => Math.round(v * 100) + "%";
+  const T = sz.tsmom_stop2.grid, C = sz.carver_stop2.grid;
+  const sizeOpts = (safe) => ({ y0: 0, y1: 0.8, yfmt: pct, hline: 0.05, safe });
+  lineChart($("size-tsmom"), "Trend (tsmom), by size", T,
+    [{ v: (r) => r.payout, c: "--gain" }, { v: (r) => r.breach, c: "--loss" }],
+    { ...sizeOpts(2.0), marks: [{ k: 2.0, label: "×2: 41% / 3.6%", anchor: "end", dx: -4 }] });
+  lineChart($("size-carver"), "Carver-style, by size", C,
+    [{ v: (r) => r.payout, c: "--gain" }, { v: (r) => r.breach, c: "--loss" }],
+    { ...sizeOpts(0.7), marks: [{ k: 0.7, label: "×0.7: 33% / 3.7%", anchor: "end", dx: -6, dy: -16 }] });
+
+  // EV by size, both strategies
+  (function ev() {
+    const rows = T.map((r, i) => ({ k: r.k, t: r.ev, c: C[i] ? C[i].ev : null })).filter((r) => r.c != null);
+    lineChart($("ev-chart"), "Average result over a year, after the split and fees", rows,
+      [{ v: (r) => r.t, c: "--s1" }, { v: (r) => r.c, c: "--s2" }],
+      { W: 920, H: 300, y0: -2500, y1: 2500, yfmt: kmoney,
+        marks: [{ k: 2.0, label: "tsmom ×2: −$1,815", s: 0 }, { k: 0.7, label: "Carver ×0.7: −$1,794", s: 1, anchor: "start", dx: 8, dy: -12 },
+                { k: 3.0, label: "+$1,932, 64% breach", s: 1, anchor: "end", dx: -6 }] });
+  })();
+
+  // grouped bars: timing and cost assumptions
+  (function timing() {
+    const W = 920, H = 280, m = { l: 56, r: 10, t: 16, b: 34 }, G = D.timing.groups, S = D.timing.series;
+    const lo = -1000, hi = 3000, Y = (v) => H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b);
+    const g = svg(W, H, "Profit of three strategies under four cost assumptions");
+    for (const t of ticks(lo, hi, 5)) {
+      g.append(s("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === 0 ? "var(--ink)" : "var(--grid)" }));
+      g.append(s("text", { x: m.l - 6, y: Y(t) + 4, "text-anchor": "end" }, kmoney(t)));
+    }
+    const gw = (W - m.l - m.r) / G.length, bw = Math.min(46, (gw - 40) / S.length);
+    G.forEach((name, gi) => {
+      const gx = m.l + gi * gw + (gw - bw * S.length) / 2;
+      S.forEach(([, vals, c], si) => {
+        const v = vals[gi], x = gx + si * bw, y = Y(Math.max(v, 0)), h = Math.abs(Y(v) - Y(0));
+        g.append(s("rect", { x: x + 2, y, width: bw - 4, height: Math.max(h, 1), rx: 3, fill: col(c) }));
+        g.append(s("text", { x: x + bw / 2, y: v >= 0 ? y - 5 : Y(v) + 14, "text-anchor": "middle", class: "lab", style: "font-size:11px" }, money(v)));
+      });
+      g.append(s("text", { x: m.l + gi * gw + gw / 2, y: H - 10, "text-anchor": "middle", class: "strong" }, name));
+    });
+    $("timing-chart").append(g);
+    $("timing-legend").innerHTML = S.map(([n, , c]) => `<span><i class="bar" style="--c:var(${c})"></i>${n}</span>`).join("");
+  })();
+
+  // horizontal bars: yearly holding cost per instrument
+  (function swaps() {
+    const W = 920, rowH = 24, left = 110, top = 24, H = top + D.swaps.length * rowH + 24, hi = 5.5;
+    const X = (v) => left + v / hi * (W - left - 60);
+    const g = svg(W, H, "Yearly cost of holding each instrument in the trend strategy");
+    g.append(s("text", { x: 0, y: 14, class: "strong" }, "Yearly holding cost, % of position size"));
+    g.append(s("line", { x1: X(2), x2: X(2), y1: top - 4, y2: H - 18, stroke: "var(--line)", "stroke-width": 2, "stroke-dasharray": "6 5" }));
+    g.append(s("text", { x: X(2) + 6, y: H - 4, class: "strong", style: "fill:var(--line)" }, "2% limit"));
+    D.swaps.forEach(([n, v], i) => {
+      const y = top + i * rowH, over = v > 2;
+      g.append(s("text", { x: left - 10, y: y + 15, "text-anchor": "end", class: "lab" }, n));
+      g.append(s("rect", { x: left, y: y + 4, width: Math.max(X(v) - left, 2), height: rowH - 8, rx: 3, fill: over ? "var(--loss)" : "var(--slate)" }));
+      g.append(s("text", { x: X(v) + 6, y: y + 15, class: over ? "strong" : "" }, v.toFixed(1) + "%"));
+    });
+    $("swap-chart").append(g);
+  })();
+
+  // mean reversion: where the profit went
+  (function mr() {
+    const W = 440, H = 250, m = { l: 12, r: 12, t: 30, b: 56 }, lo = -14000, hi = 14000;
+    const Y = (v) => H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b);
+    const g = svg(W, H, "Mean reversion: winners versus stopped-out trades");
+    g.append(s("text", { x: 0, y: 14, class: "strong" }, "Index mean reversion, 2008–2019"));
+    g.append(s("line", { x1: m.l, x2: W - m.r, y1: Y(0), y2: Y(0), stroke: "var(--ink)" }));
+    const bw = (W - m.l - m.r) / D.mr.length;
+    D.mr.forEach(([n, v], i) => {
+      const x = m.l + i * bw + 18, y = Y(Math.max(v, 0)), h = Math.abs(Y(v) - Y(0));
+      g.append(s("rect", { x, y, width: bw - 36, height: Math.max(h, 2), rx: 3, fill: v >= 0 ? "var(--gain)" : "var(--loss)" }));
+      g.append(s("text", { x: x + (bw - 36) / 2, y: v >= 0 ? y - 6 : Y(v) + 16, "text-anchor": "middle", class: "strong" }, money(v)));
+      const words = n.split(" ("); g.append(s("text", { x: x + (bw - 36) / 2, y: H - 30, "text-anchor": "middle", class: "lab", style: "font-size:12px" }, words[0].replace("Trades ", "")));
+      if (words[1]) g.append(s("text", { x: x + (bw - 36) / 2, y: H - 14, "text-anchor": "middle" }, "(" + words[1]));
+    });
+    $("mr-chart").append(g);
+  })();
+
+  // carry by year
+  (function carry() {
+    const W = 440, H = 250, m = { l: 44, r: 8, t: 30, b: 28 }, yrs = Object.keys(D.carry), lo = -4000, hi = 1500;
+    const Y = (v) => H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b);
+    const g = svg(W, H, "FX carry result by year, 2008 to 2019");
+    g.append(s("text", { x: 0, y: 14, class: "strong" }, "FX carry, result by year"));
+    for (const t of ticks(lo, hi, 5)) {
+      g.append(s("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: t === 0 ? "var(--ink)" : "var(--grid)" }));
+      g.append(s("text", { x: m.l - 6, y: Y(t) + 4, "text-anchor": "end" }, kmoney(t)));
+    }
+    const bw = (W - m.l - m.r) / yrs.length;
+    yrs.forEach((yr, i) => {
+      const v = D.carry[yr], x = m.l + i * bw, y = Y(Math.max(v, 0)), h = Math.abs(Y(v) - Y(0));
+      g.append(s("rect", { x: x + 3, y, width: bw - 6, height: Math.max(h, 1.5), rx: 2, fill: v >= 0 ? "var(--gain)" : "var(--loss)" }));
+      g.append(s("text", { x: x + bw / 2, y: H - 10, "text-anchor": "middle", style: "font-size:10.5px" }, "'" + yr.slice(2)));
+    });
+    g.append(s("text", { x: m.l + bw / 2 + 8, y: Y(-3778) + 4, class: "strong", style: "font-size:12px" }, "  2008: −$3,778"));
+    $("carry-chart").append(g);
+  })();
+})();
+</script>
+</body>
+</html>
