@@ -1,0 +1,84 @@
+{
+ "in_sample": [
+  "2008-01-01",
+  "2019-12-31"
+ ],
+ "corr_carry_tsmom": -0.041,
+ "pass_bar": {
+  "net_pnl_positive": false,
+  "sharpe_ge_0.30": false,
+  "trades_ge_30": true,
+  "corr_with_tsmom_lt_0.30": true
+ },
+ "passes": false,
+ "risk_parity_weights": {
+  "tsmom": 0.4318592322839851,
+  "carry": 0.568140767716015
+ },
+ "legs": {
+  "tsmom": {
+   "metrics": {
+    "total_pnl": -3798.0199023308996,
+    "sharpe": -0.19753446277759237,
+    "ann_vol": 0.015519652853328425,
+    "max_dd_pct_of_100k": 0.07028152675669247,
+    "max_dd_intraday_usd": 7051.340220892933,
+    "trail5_events_intraday": 2,
+    "trades": 186,
+    "win_rate": 0.2956989247311828,
+    "worst_day_usd": -580.726596249562,
+    "cost_drag_per_year": 0.00463214029508175
+   },
+   "lag1": {
+    "total_pnl": -10.94231898237149,
+    "sharpe": -0.000557709798896016,
+    "ann_vol": 0.01583684761387485,
+    "max_dd_pct_of_100k": 0.06527315886145327,
+    "max_dd_intraday_usd": 6617.453755729162,
+    "trail5_events_intraday": 1,
+    "trades": 191,
+    "win_rate": 0.2879581151832461,
+    "worst_day_usd": -627.6665427492369,
+    "cost_drag_per_year": 0.004497748938809717
+   }
+  },
+  "carry": {
+   "metrics": {
+    "total_pnl": -5636.477937049627,
+    "sharpe": -0.385662308206085,
+    "ann_vol": 0.011796909757939638,
+    "max_dd_pct_of_100k": 0.07422664552004629,
+    "max_dd_intraday_usd": 7491.112507489277,
+    "trail5_events_intraday": 1,
+    "trades": 35,
+    "win_rate": 0.34285714285714286,
+    "worst_day_usd": -510.9480982165616,
+    "cost_drag_per_year": -0.0010008286108257466
+   },
+   "lag1": {
+    "total_pnl": -5283.8632044314945,
+    "sharpe": -0.36684079960623034,
+    "ann_vol": 0.011626301366297673,
+    "max_dd_pct_of_100k": 0.07019198547787077,
+    "max_dd_intraday_usd": 7090.745597994552,
+    "trail5_events_intraday": 1,
+    "trades": 31,
+    "win_rate": 0.3870967741935484,
+    "worst_day_usd": -565.5379279288936,
+    "cost_drag_per_year": -0.0009992649165528607
+   },
+   "todays_swaps": {
+    "total_pnl": -7046.324717503104,
+    "sharpe": -0.4818531661919311,
+    "ann_vol": 0.011803629742340152,
+    "max_dd_pct_of_100k": 0.08525544597898493,
+    "max_dd_intraday_usd": 8594.019375557022,
+    "trail5_events_intraday": 2,
+    "trades": 35,
+    "win_rate": 0.2571428571428571,
+    "worst_day_usd": -512.219159839414,
+    "cost_drag_per_year": 0.0001745800551423693
+   }
+  }
+ }
+}

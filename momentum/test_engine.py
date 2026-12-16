@@ -291,3 +291,24 @@ def test_confirmed_intervention_wick_is_kept():
     j = m.col("USDJPY")
     t = m.dates.get_loc(pd.Timestamp("2024-04-29"))
     assert m.low[t, j] < 155.0          # raw MoF/BoJ intervention low (~154.55) not clipped
+
+
+def test_financing_history_overrides_fixed_rate_by_date():
+    """COSTS[sym]["financing_ts"] charges the rate in force on each day; before its first
+    row the fixed rate applies."""
+    rows = [flat_bar(100)] * 6
+    m = synth_market(["SPX500"], {"SPX500": rows})
+    saved = dict(E.COSTS["SPX500"])
+    try:
+        # long: -10%/yr (a credit) from the 3rd day on; short side irrelevant here
+        E.COSTS["SPX500"] = {**saved, "financing_ts": pd.DataFrame(
+            {"long": [-0.10], "short": [0.10]}, index=[m.dates[2]])}
+        r = E.run_backtest(Scripted({0: {"SPX500": E.Intent(+1, stop=50.0, units=1.0)}}), m)
+    finally:
+        E.COSTS["SPX500"] = saved
+    seg = r.segments.groupby("date")["costs"].sum()
+    sp = saved["spread"]
+    fixed = saved["financing"] / 365 * 100.0
+    assert seg.loc[m.dates[1]] == pytest.approx(sp / 2 + fixed, abs=1e-9)   # entry day, old rate
+    days = int((m.dates[3] - m.dates[2]).days)
+    assert seg.loc[m.dates[3]] == pytest.approx(-0.10 / 365 * days * 100.0, abs=1e-9)

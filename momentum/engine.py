@@ -497,6 +497,17 @@ def run_backtest(strategy: Strategy, market: Market, start=None, end=None,
     fin = np.array([m["financing"] for m in meta])
     fin_dir = [(m["financing_long"], m["financing_short"]) if "financing_long" in m else None
                for m in meta]
+    # optional swap history: COSTS[sym]["financing_ts"] is a DataFrame (date index, columns
+    # long/short, annual rates as above), carried forward onto the calendar; dates before
+    # its first row fall back to the fixed rates
+    fin_ts = []
+    for m in meta:
+        ts = m.get("financing_ts")
+        if ts is None:
+            fin_ts.append(None)
+            continue
+        a = ts.sort_index().reindex(mk.dates, method="ffill")
+        fin_ts.append((a["long"].to_numpy(float), a["short"].to_numpy(float)))
     lev =np.array([risk.leverage[m["asset_class"]] for m in meta])
     clus = [m["cluster"] for m in meta]
     O, H, L, C, F, U = mk.open, mk.high, mk.low, mk.close, mk.fresh, mk.usd
@@ -719,6 +730,10 @@ def run_backtest(strategy: Strategy, market: Market, start=None, end=None,
             ndays = 1 if p.entry_t == t else cal_days[t]
             # a COSTS entry may give per-direction rates (broker swaps; negative = credit)
             rate = fin_dir[j][0 if p.side > 0 else 1] if fin_dir[j] is not None else fin[j]
+            if fin_ts[j] is not None:
+                hist = fin_ts[j][0 if p.side > 0 else 1][t]
+                if np.isfinite(hist):
+                    rate = hist
             fcost = rate / 365.0 * ndays * abs(p.units * C[t, j]) * U[t, j]
             sg["gross"] += gross; sg["cost"] += fcost
             p.realized += gross - fcost; p.costs += fcost
