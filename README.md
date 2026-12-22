@@ -1,6 +1,8 @@
 # VELOX
 
-**Prop-firm challenge survival and position-sizing simulator.**
+**Would you pass a prop-firm challenge? VELOX replays your trades 10,000 times to find out.**
+
+Built with two friends from KCL Trading Soc.
 
 Prop-firm evaluations (FTMO, Topstep, ...) are usually failed on position size, not on edge:
 a normal losing streak at the wrong size breaches a daily-loss or trailing-drawdown rule.
